@@ -29,16 +29,17 @@ import org.gradle.api.file.DirectoryProperty
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.tasks.Input
-import org.gradle.api.tasks.InputDirectory
+import org.gradle.api.tasks.Internal
 import org.gradle.api.tasks.Optional
-import org.gradle.api.tasks.OutputFile
+import org.gradle.api.tasks.UntrackedTask
 import org.gradle.api.tasks.options.Option
 
+@UntrackedTask(because = "Patch Roulette tasks operate on remote resources and should always run when requested.")
 abstract class PatchRouletteFinish : AbstractPatchRouletteTask() {
-    @get:InputDirectory
+    @get:Internal
     abstract val patchDir: DirectoryProperty
 
-    @get:OutputFile
+    @get:Internal
     abstract val config: RegularFileProperty
 
     @get:Input
@@ -47,7 +48,7 @@ abstract class PatchRouletteFinish : AbstractPatchRouletteTask() {
     @get:Option(option = "undo", description = "Accidentally completed patch to change back to WIP")
     abstract val undo: Property<String>
 
-    override fun run() {
+    override fun run(api: PatchRouletteApi) {
         if (undo.isPresent) {
             TODO("Implement undo for accidental completion")
         }
@@ -63,7 +64,7 @@ abstract class PatchRouletteFinish : AbstractPatchRouletteTask() {
 
         // TODO: Do we want to fixup file patches & rebuild here as well?
         config.currentPatches.forEach {
-            completePatch(it.invariantSeparatorsPathString)
+            api.completePatch(it.invariantSeparatorsPathString)
             patchDir.path.resolve(it).deleteIfExists() // todo git rm
         }
         this.config.path.writeText(gson.toJson(config.copy(currentPatches = listOf())))
