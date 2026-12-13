@@ -99,18 +99,22 @@ private fun acquireProcessLockWaiting(
     }
 
     val currentPid = ProcessHandle.current().pid()
+    val currentThreadId = Thread.currentThread().threadId()
     var sleptMs: Long = alreadyWaited
 
     while (true) {
         if (lockFile.exists()) {
-            val lockingProcessId = lockFile.readText().toLong()
-            if (lockingProcessId == currentPid) {
-                throw IllegalStateException("Lock file '$lockFile' is currently held by this process.")
+            val parts = lockFile.readText().trim().split(':', limit = 2)
+            val lockingProcessId = parts[0].toLong()
+            val lockingThreadId = parts.getOrNull(1)?.toLongOrNull()
+
+            if (lockingProcessId == currentPid && lockingThreadId == currentThreadId) {
+                throw IllegalStateException("Lock file '$lockFile' is currently held by this thread.")
             } else {
                 logger.lifecycle("Lock file '$lockFile' is currently held by pid '$lockingProcessId'.")
             }
 
-            if (ProcessHandle.of(lockingProcessId).isEmpty) {
+            if (lockingProcessId != currentPid && ProcessHandle.of(lockingProcessId).isEmpty) {
                 logger.lifecycle("Locking process does not exist, assuming abrupt termination and deleting lock file.")
                 lockFile.deleteIfExists()
             } else {
@@ -136,7 +140,7 @@ private fun acquireProcessLockWaiting(
 
         try {
             lockFile.writeText(
-                currentPid.toString(),
+                "$currentPid:$currentThreadId",
                 options = arrayOf(StandardOpenOption.WRITE, StandardOpenOption.CREATE_NEW, StandardOpenOption.SYNC)
             )
         } catch (e: FileAlreadyExistsException) {
