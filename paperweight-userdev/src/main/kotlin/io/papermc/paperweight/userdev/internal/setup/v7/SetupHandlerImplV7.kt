@@ -156,7 +156,7 @@ class SetupHandlerImplV7(
 
     override fun populateCompileConfiguration(context: SetupHandler.ConfigurationContext, dependencySet: DependencySet) {
         dependencySet.add(context.dependencyFactory.create(context.layout.files(context.setupTask.flatMap { it.mappedServerJar })))
-        dependencySet.add(context.dependencyFactory.create(context.devBundleCoordinates))
+        dependencySet.addLater(context.devBundleCoordinates.map { context.dependencyFactory.create(it) })
     }
 
     override fun populateRuntimeConfiguration(context: SetupHandler.ConfigurationContext, dependencySet: DependencySet) {
