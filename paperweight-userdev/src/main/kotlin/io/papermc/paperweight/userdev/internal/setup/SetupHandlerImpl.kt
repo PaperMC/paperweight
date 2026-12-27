@@ -23,6 +23,9 @@
 package io.papermc.paperweight.userdev.internal.setup
 
 import io.papermc.paperweight.PaperweightException
+import io.papermc.paperweight.userdev.internal.action.StringValue
+import io.papermc.paperweight.userdev.internal.action.WorkDispatcher
+import io.papermc.paperweight.userdev.internal.setup.action.VanillaServerJarDownload
 import io.papermc.paperweight.util.*
 import java.nio.file.Path
 import kotlin.io.path.*
@@ -30,7 +33,7 @@ import kotlin.io.path.*
 /** Sets up version 9 bundles with papercut. */
 class SetupHandlerImpl(
     private val parameters: UserdevSetup.Parameters,
-    private val bundleZip: Path,
+    private val bundle: BundleInfo<DevBundleInfo>,
 ) : SetupHandler {
     @Volatile
     private var completedOutput: SetupHandler.ArtifactsResult? = null
@@ -43,7 +46,9 @@ class SetupHandlerImpl(
 
         val args = mutableListOf(
             "--bundle",
-            bundleZip.absolutePathString(),
+            bundle.zip.absolutePathString(),
+            "--minecraft",
+            downloadMinecraft().absolutePathString(),
             "--java",
             context.javaLauncher.metadata.installationPath.path.absolutePathString(),
         )
@@ -67,6 +72,19 @@ class SetupHandlerImpl(
         }
         return SetupHandler.ArtifactsResult(serverJar, null)
             .also { completedOutput = it }
+    }
+
+    /** Downloads Mojang's server jar, or finds it in the cache. */
+    private fun downloadMinecraft(): Path {
+        val dispatcher = WorkDispatcher.create(parameters.cache.path)
+        val version = StringValue(bundle.config.minecraft)
+        dispatcher.provided(version)
+        val download = dispatcher.register(
+            "vanillaServerJarDownload",
+            VanillaServerJarDownload(version, dispatcher.outputFile("vanillaServer.jar"), parameters.downloadService.get())
+        )
+        dispatcher.dispatch(download.serverJar)
+        return download.serverJar.get()
     }
 
     /** Runs `papercut userdev`, which prints its progress to stderr and the path of the jar to stdout. */

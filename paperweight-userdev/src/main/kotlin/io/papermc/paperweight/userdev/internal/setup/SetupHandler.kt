@@ -90,7 +90,10 @@ interface SetupHandler {
         fun create(parameters: UserdevSetup.Parameters): SetupHandler {
             val bundleInfo = readBundleInfo(parameters.bundleZip.path)
             return when (bundleInfo.config) {
-                is DevBundleInfo -> SetupHandlerImpl(parameters, bundleInfo.zip)
+                is DevBundleInfo -> SetupHandlerImpl(
+                    parameters,
+                    bundleInfo as BundleInfo<DevBundleInfo>
+                )
 
                 is DevBundleV8.Config -> SetupHandlerImplV8(
                     parameters,
