@@ -1,0 +1,10 @@
+{
+  "minecraft": {
+    "id": "1.2.3"
+  },
+  "mache": {
+    "name": "io.papermc:mache:1.2.3+build.local-SNAPSHOT",
+    "path": "mache"
+  },
+  "artifacts": []
+}

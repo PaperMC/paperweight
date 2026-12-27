@@ -10,7 +10,6 @@ repositories {
 sourceSets.main {
     blossom {
         kotlinSources {
-            properties.put("jst_version", libs.versions.jst)
             properties.put("tinyRemapper_version", libs.versions.tinyRemapper)
             properties.put("checkstyle_version", libs.versions.checkstyle)
         }
@@ -18,25 +17,13 @@ sourceSets.main {
 }
 
 dependencies {
-    implementation(libs.httpclient5)
-    implementation(libs.bundles.kotson)
-    implementation(libs.coroutines)
-
     // ASM for inspection
     implementation(libs.bundles.asm)
 
-    implementation(libs.bundles.hypo)
-    implementation(libs.bundles.cadix)
+    implementation(libs.cadix.atlas)
+    implementation(libs.cadix.at)
+    implementation(libs.cadix.bombe)
 
-    implementation(libs.lorenzTiny)
-
-    implementation(libs.jbsdiff)
-
-    implementation(variantOf(libs.diffpatch) { classifier("all") }) {
-        isTransitive = false
-    }
-
-    testImplementation(libs.jgit)
     testImplementation(libs.mockk)
 }
 

@@ -5,12 +5,17 @@ plugins {
 
 dependencies {
     shade(projects.paperweightLib)
-    implementation(libs.bundles.kotson)
-    implementation(variantOf(libs.diffpatch) { classifier("all") }) {
+    shade(libs.httpclient5)
+    shade(libs.bundles.kotson)
+    shade(libs.coroutines)
+    shade(libs.bundles.asm)
+
+    // Only for dev bundles older than version 9. papercut sets up the rest.
+    shade(libs.bundles.hypo)
+    shade(libs.bundles.lorenz)
+    shade(variantOf(libs.diffpatch) { classifier("all") }) {
         isTransitive = false
     }
-    implementation(libs.coroutines)
-    implementation(libs.bundles.asm)
 }
 
 gradlePlugin {

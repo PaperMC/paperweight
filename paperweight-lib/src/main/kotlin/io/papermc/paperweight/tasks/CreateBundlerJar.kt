@@ -22,15 +22,12 @@
 
 package io.papermc.paperweight.tasks
 
-import io.papermc.paperweight.PaperweightException
 import io.papermc.paperweight.util.*
 import io.papermc.paperweight.util.data.*
 import java.nio.file.Path
 import kotlin.io.path.*
 import org.gradle.api.NamedDomainObjectContainer
 import org.gradle.api.artifacts.component.ComponentArtifactIdentifier
-import org.gradle.api.artifacts.component.ModuleComponentIdentifier
-import org.gradle.api.artifacts.component.ProjectComponentIdentifier
 import org.gradle.api.artifacts.result.ResolvedVariantResult
 import org.gradle.api.file.ConfigurableFileCollection
 import org.gradle.api.file.RegularFileProperty
@@ -73,10 +70,6 @@ abstract class CreateBundlerJar : ZippedTask() {
     @get:Optional
     abstract val libraryArtifactsFiles: ConfigurableFileCollection
 
-    @get:PathSensitive(PathSensitivity.NONE)
-    @get:InputFile
-    abstract val serverLibrariesList: RegularFileProperty
-
     @get:Classpath
     abstract val vanillaBundlerJar: RegularFileProperty
 
@@ -84,17 +77,8 @@ abstract class CreateBundlerJar : ZippedTask() {
     @get:Optional
     abstract val extraManifestMainAttributes: MapProperty<String, String>
 
-    @get:OutputFile
-    abstract val libraryChangesJson: RegularFileProperty
-
     private fun createVersionArtifactContainer(): NamedDomainObjectContainer<VersionArtifact> =
         objects.domainObjectContainer(VersionArtifact::class) { objects.newInstance(it) }
-
-    override fun init() {
-        super.init()
-
-        libraryChangesJson.convention(defaultOutput("$name-library-changes", "json"))
-    }
 
     override fun run(rootDir: Path) {
         paperclip.singleFile.toPath().openZipSafe().use { zip ->
@@ -134,9 +118,10 @@ abstract class CreateBundlerJar : ZippedTask() {
 
     private fun handleServerDependencies(rootDir: Path): List<FileEntry<ModuleId>> {
         val libraries = mutableListOf<FileEntry<ModuleId>>()
-        val changedLibraries = mutableListOf<LibraryChange>()
 
-        val serverLibraryEntries = FileEntry.parse(serverLibrariesList.path, ModuleId::parse)
+        val serverLibraryEntries = vanillaBundlerJar.path.openZipSafe().use { fs ->
+            FileEntry.parse(fs.getPath(FileEntry.LIBRARIES_LIST), ModuleId::parse)
+        }
 
         val outputDir = rootDir.resolve("META-INF/libraries")
 
@@ -156,7 +141,6 @@ abstract class CreateBundlerJar : ZippedTask() {
                     // we have a different version of this library
                     val newId = dep.module
                     val newPath = newId.toPath()
-                    changedLibraries += LibraryChange(serverLibrary.id, serverLibrary.path, newId, newPath)
 
                     val jarFile = dep.copyTo(outputDir.resolve(newPath))
 
@@ -170,12 +154,6 @@ abstract class CreateBundlerJar : ZippedTask() {
 
                 libraries += FileEntry(jarFile.sha256asHex(), id, path)
             }
-        }
-
-        // This file will be used to check library changes in the generatePaperclipPatches step
-        ensureParentExists(libraryChangesJson)
-        libraryChangesJson.path.bufferedWriter().use { writer ->
-            gson.toJson(changedLibraries, writer)
         }
 
         return libraries
@@ -215,23 +193,6 @@ abstract class CreateBundlerJar : ZippedTask() {
 
         @get:Internal
         val module: ModuleId
-            get() {
-                return when (val ident = id.get().componentIdentifier) {
-                    is ModuleComponentIdentifier -> ModuleId.fromIdentifier(id.get())
-                    is ProjectComponentIdentifier -> {
-                        val mainCap = variant.get().attributes.getAttribute(mainCapabilityAttribute)
-                        if (mainCap != null) {
-                            ModuleId.parse(mainCap)
-                        } else {
-                            val capability = variant.get().capabilities.first()
-                            val version = capability.version
-                                ?: throw PaperweightException("Unknown version for ${capability.group}:${capability.name}")
-                            ModuleId(capability.group, capability.name, version)
-                        }
-                    }
-
-                    else -> throw PaperweightException("Unknown artifact result type: ${ident::class.java.name}")
-                }
-            }
+            get() = ModuleId.of(id.get(), variant.get())
     }
 }

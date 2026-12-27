@@ -23,14 +23,13 @@
 package io.papermc.paperweight.userdev.internal.setup.v2
 
 import io.papermc.paperweight.tasks.*
-import io.papermc.paperweight.userdev.PaperweightUserExtension
 import io.papermc.paperweight.userdev.internal.action.*
 import io.papermc.paperweight.userdev.internal.action.Input
 import io.papermc.paperweight.userdev.internal.action.Output
+import io.papermc.paperweight.userdev.internal.setup.BundleDependencies
 import io.papermc.paperweight.userdev.internal.setup.BundleInfo
 import io.papermc.paperweight.userdev.internal.setup.SetupHandler
 import io.papermc.paperweight.userdev.internal.setup.UserdevSetup
-import io.papermc.paperweight.userdev.internal.setup.UserdevSetupTask
 import io.papermc.paperweight.userdev.internal.setup.action.*
 import io.papermc.paperweight.userdev.internal.setup.action.GenerateMappingsAction
 import io.papermc.paperweight.util.*
@@ -38,13 +37,12 @@ import io.papermc.paperweight.util.constants.*
 import java.nio.file.Path
 import kotlin.io.path.*
 import org.gradle.api.artifacts.DependencySet
-import org.gradle.jvm.toolchain.JavaLanguageVersion
 import org.gradle.kotlin.dsl.*
 
 class SetupHandlerImplV2(
     private val parameters: UserdevSetup.Parameters,
     private val bundle: BundleInfo<DevBundleV2.Config>,
-) : SetupHandler {
+) : SetupHandler, BundleDependencies {
     private fun createDispatcher(context: SetupHandler.ExecutionContext): WorkDispatcher {
         val dispatcher = WorkDispatcher.create(parameters.cache.path)
         dispatcher.overrideTerminalInputHash(parameters.bundleZipHash.get())
@@ -215,7 +213,7 @@ class SetupHandlerImplV2(
         return dispatcher
     }
 
-    override fun populateCompileConfiguration(context: SetupHandler.ConfigurationContext, dependencySet: DependencySet) {
+    override fun populateCompileConfiguration(context: BundleDependencies.Context, dependencySet: DependencySet) {
         dependencySet.add(context.dependencyFactory.create(context.layout.files(context.setupTask.flatMap { it.mappedServerJar })))
         listOfNotNull(
             bundle.config.apiCoordinates,
@@ -228,7 +226,7 @@ class SetupHandlerImplV2(
         }
     }
 
-    override fun populateRuntimeConfiguration(context: SetupHandler.ConfigurationContext, dependencySet: DependencySet) {
+    override fun populateRuntimeConfiguration(context: BundleDependencies.Context, dependencySet: DependencySet) {
         dependencySet.add(context.dependencyFactory.create(context.layout.files(context.setupTask.flatMap { it.legacyPaperclipResult })))
     }
 
@@ -259,19 +257,11 @@ class SetupHandlerImplV2(
         }
     }
 
-    override fun afterEvaluate(context: SetupHandler.ConfigurationContext) {
-        super.afterEvaluate(context)
-        context.project.tasks.withType(UserdevSetupTask::class).configureEach {
-            legacyPaperclipResult.set(layout.cache.resolve(paperTaskOutput("legacyPaperclipResult", "jar")))
-        }
-        context.project.extensions.configure<PaperweightUserExtension> {
-            javaLauncher.convention(
-                context.javaToolchainService.launcherFor {
-                    languageVersion.set(JavaLanguageVersion.of(17))
-                }
-            )
-        }
-    }
+    override val hasLegacyPaperclipResult: Boolean
+        get() = true
+
+    override val defaultJavaVersion: Int
+        get() = 17
 
     override val minecraftVersion: String
         get() = bundle.config.minecraftVersion
@@ -290,10 +280,4 @@ class SetupHandlerImplV2(
 
     override val remapper: MavenDep
         get() = bundle.config.remap.dep
-
-    override val mache: MavenDep?
-        get() = null
-
-    override val libraryRepositories: List<String>
-        get() = bundle.config.buildData.libraryRepositories
 }

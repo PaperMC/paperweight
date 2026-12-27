@@ -28,10 +28,10 @@ import io.papermc.paperweight.userdev.internal.action.WorkDispatcher
 import io.papermc.paperweight.userdev.internal.action.fileValue
 import io.papermc.paperweight.userdev.internal.action.javaLauncherValue
 import io.papermc.paperweight.userdev.internal.action.stringListValue
+import io.papermc.paperweight.userdev.internal.setup.BundleDependencies
 import io.papermc.paperweight.userdev.internal.setup.BundleInfo
 import io.papermc.paperweight.userdev.internal.setup.SetupHandler
 import io.papermc.paperweight.userdev.internal.setup.UserdevSetup
-import io.papermc.paperweight.userdev.internal.setup.UserdevSetupTask
 import io.papermc.paperweight.userdev.internal.setup.action.ApplyDevBundlePatchesAction
 import io.papermc.paperweight.userdev.internal.setup.action.ExtractFromBundlerAction
 import io.papermc.paperweight.userdev.internal.setup.action.RunPaperclipAction
@@ -50,7 +50,7 @@ import org.gradle.kotlin.dsl.*
 class SetupHandlerImplV7(
     private val parameters: UserdevSetup.Parameters,
     private val bundle: BundleInfo<DevBundleV7.Config>,
-) : SetupHandler {
+) : SetupHandler, BundleDependencies {
     private var macheMeta: MacheMeta? = null
 
     private fun createDispatcher(context: SetupHandler.ExecutionContext): WorkDispatcher {
@@ -154,12 +154,12 @@ class SetupHandlerImplV7(
         return dispatcher
     }
 
-    override fun populateCompileConfiguration(context: SetupHandler.ConfigurationContext, dependencySet: DependencySet) {
+    override fun populateCompileConfiguration(context: BundleDependencies.Context, dependencySet: DependencySet) {
         dependencySet.add(context.dependencyFactory.create(context.layout.files(context.setupTask.flatMap { it.mappedServerJar })))
         dependencySet.add(context.dependencyFactory.create(context.devBundleCoordinates))
     }
 
-    override fun populateRuntimeConfiguration(context: SetupHandler.ConfigurationContext, dependencySet: DependencySet) {
+    override fun populateRuntimeConfiguration(context: BundleDependencies.Context, dependencySet: DependencySet) {
         populateCompileConfiguration(context, dependencySet)
     }
 
@@ -208,58 +208,12 @@ class SetupHandlerImplV7(
         }
     }
 
-    override fun afterEvaluate(context: SetupHandler.ConfigurationContext) {
-        super.afterEvaluate(context)
-        setupMacheMeta(context.project.configurations.getByName(MACHE_CONFIG))
-
-        val configurations = context.project.configurations
-
-        val macheCodebook = configurations.register(MACHE_CODEBOOK_CONFIG) {
-            isTransitive = false
-        }
-        val macheRemapper = configurations.register(MACHE_REMAPPER_CONFIG) {
-            isTransitive = false
-        }
-        val macheDecompiler = configurations.register(MACHE_DECOMPILER_CONFIG) {
-            isTransitive = false
-        }
-        val macheParamMappings = configurations.register(MACHE_PARAM_MAPPINGS_CONFIG) {
-            isTransitive = false
-        }
-        val macheConstants = configurations.register(MACHE_CONSTANTS_CONFIG) {
-            isTransitive = false
-        }
-
-        context.project.tasks.withType(UserdevSetupTask::class).configureEach {
-            macheCodebookConfig.from(macheCodebook)
-            macheRemapperConfig.from(macheRemapper)
-            macheDecompilerConfig.from(macheDecompiler)
-            macheParamMappingsConfig.from(macheParamMappings)
-            macheConstantsConfig.from(macheConstants)
-        }
-
-        macheMeta().addDependencies(context.project)
-        macheMeta().addRepositories(context.project)
-    }
-
     override val minecraftVersion: String
         get() = bundle.config.minecraftVersion
 
     override val pluginRemapArgs: List<String>
         get() = bundle.config.pluginRemapArgs
 
-    override val paramMappings: MavenDep?
-        get() = null
-
-    override val decompiler: MavenDep?
-        get() = null
-
-    override val remapper: MavenDep?
-        get() = null
-
     override val mache: MavenDep
         get() = bundle.config.mache
-
-    override val libraryRepositories: List<String>
-        get() = bundle.config.libraryRepositories
 }

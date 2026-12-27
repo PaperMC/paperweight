@@ -29,22 +29,28 @@ import io.papermc.paperweight.attribute.MacheOutput
 import io.papermc.paperweight.tasks.*
 import io.papermc.paperweight.userdev.attribute.Obfuscation
 import io.papermc.paperweight.userdev.internal.JunitExclusionRule
-import io.papermc.paperweight.userdev.internal.setup.SetupHandler
+import io.papermc.paperweight.userdev.internal.setup.BundleDependencies
+import io.papermc.paperweight.userdev.internal.setup.CurrentBundleDependencies
 import io.papermc.paperweight.userdev.internal.setup.UserdevSetup
 import io.papermc.paperweight.userdev.internal.setup.UserdevSetupTask
+import io.papermc.paperweight.userdev.internal.setup.papercutExecutable
+import io.papermc.paperweight.userdev.internal.setup.resolveBundle
 import io.papermc.paperweight.userdev.internal.util.cleanSharedCaches
 import io.papermc.paperweight.userdev.internal.util.delayCleanupBy
 import io.papermc.paperweight.userdev.internal.util.expireUnusedAfter
 import io.papermc.paperweight.userdev.internal.util.genSources
+import io.papermc.paperweight.userdev.internal.util.isIDEASync
 import io.papermc.paperweight.userdev.internal.util.performCleanupAfter
 import io.papermc.paperweight.userdev.internal.util.sharedCaches
 import io.papermc.paperweight.util.*
 import io.papermc.paperweight.util.constants.*
+import io.papermc.paperweight.util.data.mache.*
+import java.nio.file.Path
 import javax.inject.Inject
 import org.gradle.api.Action
 import org.gradle.api.Plugin
 import org.gradle.api.Project
-import org.gradle.api.artifacts.Configuration
+import org.gradle.api.artifacts.DependencySet
 import org.gradle.api.artifacts.dsl.DependencyFactory
 import org.gradle.api.attributes.Bundling
 import org.gradle.api.attributes.Category
@@ -59,6 +65,7 @@ import org.gradle.api.tasks.bundling.Jar
 import org.gradle.api.tasks.compile.JavaCompile
 import org.gradle.build.event.BuildEventsListenerRegistry
 import org.gradle.internal.DefaultTaskExecutionRequest
+import org.gradle.jvm.toolchain.JavaLanguageVersion
 import org.gradle.jvm.toolchain.JavaToolchainService
 import org.gradle.kotlin.dsl.*
 import org.gradle.kotlin.dsl.support.serviceOf
@@ -88,7 +95,7 @@ abstract class PaperweightUser : Plugin<Project> {
             group = GENERAL_TASK_GROUP
             description = "Delete the project-local paperweight-userdev setup cache."
             delete(target.layout.cache)
-            delete(target.rootProject.layout.cache.resolve("paperweight-userdev"))
+            delete(target.rootCache.resolve("paperweight-userdev"))
         }
         val cleanAll = target.tasks.register<Delete>("cleanAllPaperweightUserdevCaches") {
             group = GENERAL_TASK_GROUP
@@ -101,14 +108,15 @@ abstract class PaperweightUser : Plugin<Project> {
             attributes.attribute(DevBundleOutput.ATTRIBUTE, target.objects.named(DevBundleOutput.ZIP))
         }
 
-        // must not be initialized until afterEvaluate, as it resolves the dev bundle
-        val userdevSetupProvider by lazy { createSetup(target) }
-        val userdevSetup by lazy { userdevSetupProvider.get() }
+        val bundle by lazy { target.configurations.getByName(DEV_BUNDLE_CONFIG).resolveBundle() }
+        val userdevSetup by lazy { createSetup(target, bundle.id) }
+        // Only ask for this when Gradle needs it. It resolves the dev bundle, and reads the zip of ones older than version 9.
+        val dependencies: Provider<BundleDependencies> = target.provider { bundle.current ?: userdevSetup.get().dependencies }
 
         val userdev = target.extensions.create(
             PAPERWEIGHT_EXTENSION,
             PaperweightUserExtension::class,
-            target.provider { userdevSetup },
+            dependencies,
             target.objects,
             target,
         )
@@ -116,6 +124,13 @@ abstract class PaperweightUser : Plugin<Project> {
         val setupTask = target.tasks.register("paperweightUserdevSetup", UserdevSetupTask::class) {
             group = GENERAL_TASK_GROUP
             launcher.set(userdev.javaLauncher)
+            setupService.set(target.provider { userdevSetup }.flatMap { it })
+            legacyPaperclipResult.set(
+                target.layout.file(
+                    dependencies.map { it.hasLegacyPaperclipResult }.filter { it }
+                        .map { target.layout.cache.resolve(paperTaskOutput("legacyPaperclipResult", "jar")).toFile() }
+                )
+            )
         }
 
         target.dependencies.extensions.create(
@@ -125,7 +140,21 @@ abstract class PaperweightUser : Plugin<Project> {
             target.dependencyFactory,
         )
 
-        createConfigurations(target, target.provider { userdevSetup }, setupTask)
+        createConfigurations(target, dependencies, setupTask)
+        val papercutExecutable = target.papercutExecutable()
+        setupTask.configure {
+            devBundle.from(target.configurations.named(DEV_BUNDLE_CONFIG))
+            decompilerConfig.from(target.configurations.named(DECOMPILER_CONFIG))
+            paramMappingsConfig.from(target.configurations.named(PARAM_MAPPINGS_CONFIG))
+            remapperConfig.from(target.configurations.named(REMAPPER_CONFIG))
+            macheConfig.from(target.configurations.named(MACHE_CONFIG))
+            macheCodebookConfig.from(target.configurations.named(MACHE_CODEBOOK_CONFIG))
+            macheRemapperConfig.from(target.configurations.named(MACHE_REMAPPER_CONFIG))
+            macheDecompilerConfig.from(target.configurations.named(MACHE_DECOMPILER_CONFIG))
+            macheParamMappingsConfig.from(target.configurations.named(MACHE_PARAM_MAPPINGS_CONFIG))
+            macheConstantsConfig.from(target.configurations.named(MACHE_CONSTANTS_CONFIG))
+            papercut.from(target.provider { if (bundle.current != null) papercutExecutable else target.files() })
+        }
 
         val reobfJar = target.tasks.register<RemapJar>("reobfJar") {
             group = GENERAL_TASK_GROUP
@@ -145,6 +174,8 @@ abstract class PaperweightUser : Plugin<Project> {
             remapClasspath.from(setupTask.flatMap { it.mappedServerJar })
             toNamespace.set(SPIGOT_NAMESPACE)
             remapper.from(project.configurations.named(PLUGIN_REMAPPER_CONFIG))
+            remapperArgs.convention(dependencies.map { it.pluginRemapArgs })
+            fromNamespace.convention(dependencies.map { it.deobfNamespace })
         }
 
         val compileJava = target.tasks.named<JavaCompile>(JavaPlugin.COMPILE_JAVA_TASK_NAME)
@@ -165,7 +196,14 @@ abstract class PaperweightUser : Plugin<Project> {
         }
 
         target.afterEvaluate {
-            userdev.javaLauncher.convention(javaToolchainService.defaultJavaLauncher(this))
+            val projectJava = javaToolchainService.defaultJavaLauncher(this)
+            userdev.javaLauncher.convention(
+                dependencies.flatMap { deps ->
+                    deps.defaultJavaVersion?.let { version ->
+                        javaToolchainService.launcherFor { languageVersion.set(JavaLanguageVersion.of(version)) }
+                    } ?: projectJava
+                }
+            )
 
             userdev.reobfArtifactConfiguration.get()
                 .configure(this, reobfJar)
@@ -174,7 +212,7 @@ abstract class PaperweightUser : Plugin<Project> {
 
             if (userdev.injectPaperRepository.get()) {
                 repositories.maven(PAPER_MAVEN_REPO_URL) {
-                    content { onlyForConfigurations(DEV_BUNDLE_CONFIG) }
+                    name = PAPER_REPO_NAME
                 }
             }
 
@@ -183,19 +221,8 @@ abstract class PaperweightUser : Plugin<Project> {
             }
 
             if (isIDEASync()) {
-                val startParameter = gradle.startParameter
-                val taskRequests = startParameter.taskRequests.toMutableList()
-                taskRequests.add(DefaultTaskExecutionRequest(listOf(setupTask.name)))
-                startParameter.setTaskRequests(taskRequests)
+                runOnSync(setupTask.name)
             }
-
-            // Print a friendly error message if the dev bundle is missing before we call anything else that will try and resolve it
-            checkForDevBundle()
-
-            configureRepositories(userdevSetup)
-
-            setupTask.configure { setupService.set(userdevSetupProvider) }
-            userdevSetup.afterEvaluate(createContext(this, setupTask))
 
             userdev.addServerDependencyTo.get().forEach {
                 it.extendsFrom(configurations.getByName(MOJANG_MAPPED_SERVER_CONFIG))
@@ -211,6 +238,24 @@ abstract class PaperweightUser : Plugin<Project> {
             }
         }
     }
+
+    /**
+     * IntelliJ has no setting for running a task during a sync, so this adds it to the ones Gradle was asked to run.
+     * See https://github.com/gradle/gradle/issues/40283.
+     */
+    private fun Project.runOnSync(task: String) {
+        // An included build's own list isn't used, only the outermost build's.
+        val startParameter = generateSequence(gradle) { it.parent }.last().startParameter
+        val path = "${buildTreePath.trimEnd(':')}:$task"
+        // With isolated projects, other projects do this at the same time. Those only allow replacing the list, not adding to it.
+        synchronized(startParameter) {
+            startParameter.setTaskRequests(startParameter.taskRequests + DefaultTaskExecutionRequest(listOf(path)))
+        }
+    }
+
+    // Not through rootProject, because isolated projects can't use each other.
+    private val Project.rootCache: Path
+        get() = rootDir.toPath().resolve(".gradle/$CACHE_PATH")
 
     private fun Project.cleaningCache(vararg cleanTasks: TaskProvider<*>): Boolean {
         val cleanTaskNames = cleanTasks.map { it.name }.toSet()
@@ -244,147 +289,115 @@ abstract class PaperweightUser : Plugin<Project> {
         }
     }
 
-    // Update the Paper repository endpoint for old dev bundles
-    private fun String.fixRepoUrl(): String = replace("https://papermc.io/repo/", "https://repo.papermc.io/")
-
-    private fun Project.configureRepositories(userdevSetup: UserdevSetup) = repositories {
-        userdevSetup.mache?.url?.let {
-            maven(it) {
-                name = MACHE_REPO_NAME
-                content { onlyForConfigurations(MACHE_CONFIG) }
-            }
-        }
-        userdevSetup.paramMappings?.url?.let {
-            maven(it.fixRepoUrl()) {
-                name = PARAM_MAPPINGS_REPO_NAME
-                content { onlyForConfigurations(PARAM_MAPPINGS_CONFIG) }
-            }
-        }
-        userdevSetup.remapper?.url?.let {
-            maven(it.fixRepoUrl()) {
-                name = REMAPPER_REPO_NAME
-                content { onlyForConfigurations(REMAPPER_CONFIG) }
-            }
-        }
-        maven(PAPER_MAVEN_REPO_URL) {
-            name = PLUGIN_REMAPPER_REPO_NAME
-            content { onlyForConfigurations(PLUGIN_REMAPPER_CONFIG) }
-        }
-        userdevSetup.decompiler?.url?.let {
-            maven(it.fixRepoUrl()) {
-                name = DECOMPILER_REPO_NAME
-                content { onlyForConfigurations(DECOMPILER_CONFIG) }
-            }
-        }
-        for (repo in userdevSetup.libraryRepositories) {
-            maven(repo.fixRepoUrl())
+    private fun DependencySet.addDefaults(notations: List<String>, transitive: (String) -> Boolean = { true }) {
+        for (notation in notations) {
+            val dependency = dependencyFactory.create(notation)
+            dependency.isTransitive = transitive(notation)
+            add(dependency)
         }
     }
 
-    private fun Project.checkForDevBundle() {
-        val hasDevBundle = runCatching {
-            !configurations.getByName(DEV_BUNDLE_CONFIG).isEmpty
-        }
-        if (hasDevBundle.isFailure || !hasDevBundle.getOrThrow()) {
-            val message = "Unable to resolve a dev bundle, which is required for paperweight to function.\n" +
-                "Add a dev bundle to the 'paperweightDevelopmentBundle' configuration (the dependencies.paperweight extension can" +
-                " help with this), and ensure there is a repository to resolve it from (the Paper repository is used by default)."
-            val ex = PaperweightException(message, hasDevBundle.exceptionOrNull())
-            throw ex
-            /* TODO migrate this to the Problems API when it comes out of incubating
-            throw problems.reporter.throwing {
-                severity(Severity.ERROR)
-                id("paperweight-userdev-cannot-resolve-dev-bundle", message)
-                solution(
-                    "Add a dev bundle to the 'paperweightDevelopmentBundle' configuration (the dependencies.paperweight extension can" +
-                        " help with this), and ensure there is a repository to resolve it from (the Paper repository is used by default)."
-                )
-                withException(ex)
-            }
-             */
-        }
-    }
-
-    private fun Configuration.dependenciesFrom(
-        transitive: (String) -> Boolean = { true },
-        supplier: () -> MavenDep?
-    ) {
-        defaultDependencies {
-            val deps = supplier()?.coordinates ?: emptyList()
-            for (dep in deps) {
-                val dependency = dependencyFactory.create(dep)
-                dependency.isTransitive = transitive(dep)
-                add(dependency)
-            }
-        }
-    }
+    // when using a fat jar for tiny-remapper we don't need its transitive deps
+    private fun remapperIsTransitive(notation: String): Boolean = !notation.contains(":tiny-remapper:") || !notation.endsWith(":fat")
 
     private fun createConfigurations(
         target: Project,
-        userdevSetup: Provider<UserdevSetup>,
+        bundle: Provider<BundleDependencies>,
         setupTask: TaskProvider<UserdevSetupTask>,
     ) {
+        fun devBundleCoordinates() = determineArtifactCoordinates(target.configurations.getByName(DEV_BUNDLE_CONFIG)).single()
+
+        // Version 9 bundles depend on mache, and mache on its tools, so these ask for them through the bundle.
+        fun registerMache(name: String, output: String, old: (MacheDependencies) -> List<MavenArtifact>?) =
+            target.configurations.register(name) {
+                attributes {
+                    attribute(DevBundleOutput.ATTRIBUTE, target.objects.named(DevBundleOutput.MACHE))
+                    attribute(MacheOutput.ATTRIBUTE, target.objects.named(output))
+                }
+                defaultDependencies {
+                    if (bundle.get() is CurrentBundleDependencies) {
+                        addDefaults(listOf(devBundleCoordinates()))
+                    } else if (bundle.get().mache != null) {
+                        val tools = target.configurations.resolveMacheMeta().dependencies
+                        addDefaults(old(tools).orEmpty().map { it.toMavenString() }) { false }
+                    }
+                }
+            }
         target.configurations.register(MACHE_CONFIG) {
-            dependenciesFrom { userdevSetup.get().mache }
-            attributes.attribute(MacheOutput.ATTRIBUTE, target.objects.named(MacheOutput.ZIP))
+            attributes {
+                attribute(DevBundleOutput.ATTRIBUTE, target.objects.named(DevBundleOutput.MACHE))
+                attribute(MacheOutput.ATTRIBUTE, target.objects.named(MacheOutput.ZIP))
+            }
+            defaultDependencies {
+                if (bundle.get() is CurrentBundleDependencies) {
+                    addDefaults(listOf(devBundleCoordinates()))
+                } else {
+                    addDefaults(bundle.get().mache?.coordinates.orEmpty())
+                }
+            }
         }
+        registerMache(MACHE_CODEBOOK_CONFIG, MacheOutput.CODEBOOK) { it.codebook }
+        registerMache(MACHE_CONSTANTS_CONFIG, MacheOutput.CONSTANTS) { it.constants }
+        registerMache(MACHE_DECOMPILER_CONFIG, MacheOutput.DECOMPILER) { it.decompiler }
+
+        // Only older bundles have the rest
+        fun registerOldMache(name: String, dependencies: (MacheDependencies) -> List<MavenArtifact>?) =
+            target.configurations.register(name) {
+                defaultDependencies {
+                    if (bundle.get().mache != null) {
+                        val tools = target.configurations.resolveMacheMeta().dependencies
+                        addDefaults(dependencies(tools).orEmpty().map { it.toMavenString() }) { false }
+                    }
+                }
+            }
+        registerOldMache(MACHE_REMAPPER_CONFIG) { it.remapper }
+        registerOldMache(MACHE_PARAM_MAPPINGS_CONFIG) { it.paramMappings }
+
         target.configurations.register(DECOMPILER_CONFIG) {
-            dependenciesFrom { userdevSetup.get().decompiler }
+            defaultDependencies { addDefaults(bundle.get().decompiler?.coordinates.orEmpty()) }
         }
         target.configurations.register(PARAM_MAPPINGS_CONFIG) {
-            dependenciesFrom { userdevSetup.get().paramMappings }
+            defaultDependencies { addDefaults(bundle.get().paramMappings?.coordinates.orEmpty()) }
         }
-
         target.configurations.register(REMAPPER_CONFIG) {
-            // when using a fat jar for tiny-remapper we don't need its transitive deps
-            dependenciesFrom({ !it.contains(":tiny-remapper:") || !it.endsWith(":fat") }) {
-                userdevSetup.get().remapper
-            }
+            defaultDependencies { addDefaults(bundle.get().remapper?.coordinates.orEmpty(), ::remapperIsTransitive) }
         }
         target.configurations.register(PLUGIN_REMAPPER_CONFIG) {
-            // when using a fat jar for tiny-remapper we don't need its transitive deps
-            dependenciesFrom({ !it.contains(":tiny-remapper:") || !it.endsWith(":fat") }) {
-                MavenDep(
-                    PAPER_MAVEN_REPO_URL,
-                    listOf("${listOf("net", "fabricmc").joinToString(".")}:tiny-remapper:${LibraryVersions.TINY_REMAPPER}:fat")
-                )
+            defaultDependencies {
+                // Join list to avoid relocations breaking the string
+                val remapper = "${listOf("net", "fabricmc").joinToString(".")}:tiny-remapper:${LibraryVersions.TINY_REMAPPER}:fat"
+                addDefaults(listOf(remapper), ::remapperIsTransitive)
             }
         }
 
+        fun context() = BundleDependencies.Context(dependencyFactory, target.layout, devBundleCoordinates(), setupTask)
         target.configurations.register(MOJANG_MAPPED_SERVER_CONFIG) {
-            defaultDependencies {
-                userdevSetup.get()
-                    .populateCompileConfiguration(createContext(target, setupTask), this)
-            }
+            defaultDependencies { bundle.get().populateCompileConfiguration(context(), this) }
         }
-
         target.configurations.register(MOJANG_MAPPED_SERVER_RUNTIME_CONFIG) {
-            defaultDependencies {
-                userdevSetup.get()
-                    .populateRuntimeConfiguration(createContext(target, setupTask), this)
-            }
+            defaultDependencies { bundle.get().populateRuntimeConfiguration(context(), this) }
         }
     }
 
-    private fun createContext(project: Project, setupTask: TaskProvider<UserdevSetupTask>): SetupHandler.ConfigurationContext =
-        SetupHandler.ConfigurationContext(project, dependencyFactory, javaToolchainService, setupTask)
-
-    private fun createSetup(target: Project): Provider<UserdevSetup> {
+    private fun createSetup(target: Project, bundleId: String): Provider<UserdevSetup> {
         val bundleConfig = target.configurations.named(DEV_BUNDLE_CONFIG)
         val devBundleZip = bundleConfig.map { it.singleFile }.convertToPath()
         val bundleHash = devBundleZip.sha256asHex()
         val cacheDir = if (!target.sharedCaches) {
-            target.rootProject.layout.cache.resolve("paperweight-userdev/v2/work")
+            target.rootCache.resolve("paperweight-userdev/v2/work")
         } else {
             target.gradle.gradleUserHomeDir.toPath().resolve("caches/paperweight-userdev/v2/work")
         }
 
-        val serviceName = "paperweight-userdev:setupService:$bundleHash"
+        val serviceName = "paperweight-userdev:setupService:$bundleId"
         val ret = target.gradle.sharedServices.registerIfAbsent(serviceName, UserdevSetup::class) {
             parameters {
                 cache.set(cacheDir)
                 downloadService.set(target.download)
                 genSources.set(target.genSources)
+                if (!target.sharedCaches) {
+                    papercutStore.set(target.rootCache.resolve("paperweight-userdev/papercut"))
+                }
 
                 bundleZip.set(devBundleZip)
                 bundleZipHash.set(bundleHash)

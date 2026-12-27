@@ -22,8 +22,12 @@
 
 package io.papermc.paperweight.util.data
 
+import io.papermc.paperweight.PaperweightException
+import io.papermc.paperweight.util.*
 import org.gradle.api.artifacts.component.ComponentArtifactIdentifier
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.artifacts.component.ProjectComponentIdentifier
+import org.gradle.api.artifacts.result.ResolvedVariantResult
 import org.gradle.internal.component.external.model.DefaultModuleComponentArtifactIdentifier
 
 data class ModuleId(val group: String, val name: String, val version: String, val classifier: String? = null) : Comparable<ModuleId> {
@@ -46,6 +50,25 @@ data class ModuleId(val group: String, val name: String, val version: String, va
             val (group, name, version) = split
             return ModuleId(group, name, version, split.getOrNull(3))
         }
+
+        /** The published name of a library on a classpath, which can also be a project of this build. */
+        fun of(artifact: ComponentArtifactIdentifier, variant: ResolvedVariantResult): ModuleId =
+            when (val component = artifact.componentIdentifier) {
+                is ModuleComponentIdentifier -> fromIdentifier(artifact)
+                is ProjectComponentIdentifier -> {
+                    val main = variant.attributes.getAttribute(mainCapabilityAttribute)
+                    if (main != null) {
+                        parse(main)
+                    } else {
+                        val capability = variant.capabilities.first()
+                        val version = capability.version
+                            ?: throw PaperweightException("Unknown version for ${capability.group}:${capability.name}")
+                        ModuleId(capability.group, capability.name, version)
+                    }
+                }
+
+                else -> throw PaperweightException("Unknown artifact result type: ${component::class.java.name}")
+            }
 
         fun fromIdentifier(id: ComponentArtifactIdentifier): ModuleId {
             if (id is DefaultModuleComponentArtifactIdentifier) {

@@ -22,202 +22,81 @@
 
 package io.papermc.paperweight
 
-import io.papermc.paperweight.util.*
-import java.net.URI
 import java.nio.file.Path
-import java.nio.file.Paths
 import kotlin.io.path.*
-import kotlin.io.path.readText
-import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import org.gradle.testkit.runner.TaskOutcome
-import org.junit.jupiter.api.Disabled
 import org.junit.jupiter.api.io.CleanupMode
 import org.junit.jupiter.api.io.TempDir
 
+/** The core plugin with a script in place of papercut. */
 class FunctionalTest {
 
-    val debug = true
-
-    @Disabled
     @Test
-    fun setupCleanTestRepo() {
-        val projectDir = Path.of("F:\\Projects\\paperweight\\test").cleanFile().createDirectories()
+    fun `the Minecraft version comes from the lock`(@TempDir(cleanup = CleanupMode.ON_SUCCESS) tempDir: Path) {
+        val result = tempDir.project().gradleRunner().withArguments("printMinecraftVersion").build()
 
-        setupMache("fake_mache", projectDir.resolve("mache.zip"))
-        setupMojang("fake_mojang", projectDir.resolve("fake_mojang"))
-        projectDir.copyProject("functional_test")
-
-        val settings = projectDir.resolve("settings.gradle")
-        val text = settings.readText()
-        settings.writeText(text.replace("// includeBuild '..'", "includeBuild '..'").replace("functional_test", "test"))
-
-        projectDir.resolve("patches").deleteRecursive()
+        assertContains(result.output, "Minecraft 1.2.3")
     }
 
     @Test
-    fun `test simple test project`(@TempDir(cleanup = CleanupMode.ON_SUCCESS) tempDir: Path) {
-        println("running in $tempDir")
-        val testResource = Paths.get("src/test/resources/functional_test")
+    fun `papercut writes the jars`(@TempDir(cleanup = CleanupMode.ON_SUCCESS) tempDir: Path) {
+        val runner = tempDir.project().gradleRunner().withArguments("mojangServerJar", "minecraftJar")
 
-        setupMache("fake_mache", tempDir.resolve("mache.zip"))
-        setupMojang("fake_mojang", tempDir.resolve("fake_mojang"))
-
-        val gradleRunner = tempDir.copyProject("functional_test").gradleRunner()
-
-        // appP -> works
-        println("\nrunning applyPatches dependencies\n")
-        val appP = gradleRunner
-            .withArguments("applyPatches", "dependencies", ":test-server:dependencies", "--stacktrace", "-Dfake=true")
-            .withDebug(debug)
-            .build()
-
-        assertEquals(TaskOutcome.SUCCESS, appP.task(":test-server:applyPatches")?.outcome)
-
-        // clean rebuild rebP -> changes nothing
-        println("\nrunning rebuildPatches\n")
-        val rebP = gradleRunner
-            .withArguments("rebuildPatches", "--stacktrace", "-Dfake=true")
-            .withDebug(debug)
-            .build()
-
-        assertEquals(TaskOutcome.SUCCESS, rebP.task(":test-server:rebuildPatches")?.outcome)
-        assertEquals(
-            testResource.resolve("fake-patches/sources/Test.java.patch").readText(),
-            tempDir.resolve("fake-patches/sources/Test.java.patch").readText()
-        )
-
-        // add AT to source -> patch and AT file is updated
-        println("adding at to source")
-        modifyFile(tempDir.resolve("test-server/src/minecraft/java/Test.java")) {
-            it.replace(
-                "\"2\";",
-                "\"2\"; // Woo"
-            ).replace("public final String getTest2() {", "public String getTest2() {// Paper-AT: public-f getTest2()Ljava/lang/String;")
+        // Only papercut knows if anything changed, so it's asked every time
+        repeat(2) {
+            val result = runner.build()
+            for ((task, command) in listOf("mojangServerJar" to "server-jar", "minecraftJar" to "minecraft-jar")) {
+                assertEquals(TaskOutcome.SUCCESS, result.task(":server:$task")?.outcome)
+                assertEquals(command, tempDir.resolve("server/build/papercut/$command.jar").readText().trim())
+            }
         }
-
-        Git(tempDir.resolve("test-server/src/minecraft/java")).let { git ->
-            git("add", ".").executeSilently()
-            git("commit", "--fixup", "file").executeSilently()
-            git("rebase", "--autosquash", "upstream/main").executeSilently()
-        }
-
-        println("\nrunning rebuildPatches again\n")
-        val rebP2 = gradleRunner
-            .withArguments("rebuildPatches", "--stacktrace", "-Dfake=true")
-            .withDebug(debug)
-            .build()
-
-        assertEquals(TaskOutcome.SUCCESS, rebP2.task(":test-server:rebuildPatches")?.outcome)
-        assertEquals(
-            testResource.resolve("fake-patches/expected/Test.java.patch").readText(),
-            tempDir.resolve("fake-patches/sources/Test.java.patch").readText()
-        )
-        assertEquals(testResource.resolve("build-data/expected.at").readText(), tempDir.resolve("build-data/fake.at").readText())
-
-        // feature patch
-        println("\nmodifying feature patch\n")
-        modifyFile(tempDir.resolve("test-server/src/minecraft/java/Test.java")) {
-            it.replace("wonderful feature", "amazing feature")
-        }
-
-        Git(tempDir.resolve("test-server/src/minecraft/java")).let { git ->
-            git("add", ".").executeSilently()
-            git("commit", "--amend", "--no-edit").executeSilently()
-        }
-
-        println("\nrebuilding feature patch\n")
-        val rebP3 = gradleRunner
-            .withArguments("rebuildPatches", "--stacktrace", "-Dfake=true")
-            .withDebug(debug)
-            .build()
-        assertEquals(TaskOutcome.SUCCESS, rebP3.task(":test-server:rebuildPatches")?.outcome)
-        assertEquals(
-            testResource.resolve("fake-patches/expected/0001-Feature.patch").readText(),
-            tempDir.resolve("fake-patches/features/0001-Feature.patch").readText()
-        )
-
-        // lib patches
-        println("\n lib patches\n")
-        testResource.resolve("lib-patches/Main.java").copyTo(tempDir.resolve("test-server/src/main/java/Main.java").createParentDirectories())
-        testResource.resolve("lib-patches/dev-imports.txt").copyTo(tempDir.resolve("build-data/dev-imports.txt"))
-        testResource.resolve("lib-patches/0002-Remove-rotten-apples.patch")
-            .copyTo(tempDir.resolve("fake-patches/features/0002-Remove-rotten-apples.patch"))
-        testResource.resolve("lib-patches/org").copyRecursivelyTo(tempDir.resolve("fake-patches/sources/org"))
-        modifyFile(tempDir.resolve("test-server/build.gradle")) {
-            it.replace(
-                "implementation project(\":test-api\")",
-                """
-                implementation project(":test-api")
-                implementation "org.alcibiade:asciiart-core:1.1.0"
-                """.trimIndent()
-            )
-        }
-
-        val appP2 = gradleRunner
-            .withArguments("applyPatches", "--stacktrace", "-Dfake=true")
-            .withDebug(debug)
-            .build()
-
-        assertEquals(TaskOutcome.SUCCESS, appP2.task(":test-server:applyPatches")?.outcome)
-        assertContains(tempDir.resolve("test-server/src/minecraft/java/oshi/PlatformEnum.java").readText(), "Windows CE")
-        assertFalse(tempDir.resolve("test-server/src/minecraft/java/oshi/SystemInfo.java").readText().contains("MACOS"))
-        assertContains(tempDir.resolve("test-server/src/minecraft/java/org/alcibiade/asciiart/widget/PictureWidget.java").readText(), "Trollface")
     }
 
     @Test
-    fun `test full vanilla project`(@TempDir(cleanup = CleanupMode.ON_SUCCESS) tempDir: Path) {
-        println("running in $tempDir")
-        val gradleRunner = tempDir.copyProject("functional_test").gradleRunner()
+    fun `compiling without sources says what to do`(@TempDir(cleanup = CleanupMode.ON_SUCCESS) tempDir: Path) {
+        val project = tempDir.project()
+        project.resolve("server/src/main/java").createDirectories().resolve("Test.java").writeText("class Test {}")
+        val runner = project.gradleRunner().withArguments("compileJava")
 
-        val result = gradleRunner
-            .withArguments("applyPatches", ":test-server:dependencies", "--stacktrace", "-Dfake=false")
-            .withDebug(debug)
-            .build()
+        assertContains(runner.buildAndFail().output, "./papercutw apply")
 
-        assertEquals(TaskOutcome.SUCCESS, result.task(":test-server:applyPatches")?.outcome)
+        project.resolve("server/src/minecraft/java").createDirectories()
+        assertEquals(TaskOutcome.SUCCESS, runner.build().task(":server:compileJava")?.outcome)
     }
 
-    fun setupMache(macheName: String, target: Path) {
-        val macheDir = Paths.get("src/test/resources/$macheName")
-        zip(macheDir, target)
+    @Test
+    fun `a local mache is used, and patched libraries have to be the ones it brings`(@TempDir(cleanup = CleanupMode.ON_SUCCESS) tempDir: Path) {
+        val project = tempDir.project()
+        val runner = project.gradleRunner().withArguments("checkPatchedLibraries")
+        val lock = project.resolve("papercut.lock")
+        val original = lock.readText()
+        fun patched(library: String) =
+            lock.writeText(original.replace("\"artifacts\": []", "\"artifacts\": [{ \"name\": \"$library:sources\" }]"))
+
+        patched("org.example:patched:1.1")
+        assertEquals(TaskOutcome.SUCCESS, runner.build().task(":server:checkPatchedLibraries")?.outcome)
+        assertEquals(TaskOutcome.UP_TO_DATE, runner.build().task(":server:checkPatchedLibraries")?.outcome)
+
+        patched("org.example:patched:1.0")
+        assertContains(runner.buildAndFail().output, "org.example:patched:1.0, but the build uses 1.1")
+
+        patched("org.example:other:1.0")
+        assertContains(runner.buildAndFail().output, "org.example:other:1.0 isn't on the runtime classpath")
     }
 
-    fun setupMojang(mojangName: String, target: Path) {
-        val mojangDir = Paths.get("src/test/resources/$mojangName")
-        mojangDir.copyRecursivelyTo(target)
+    @Test
+    fun `a local mache that is gone`(@TempDir(cleanup = CleanupMode.ON_SUCCESS) tempDir: Path) {
+        val project = tempDir.project()
+        project.resolve("papercut.lock").apply { writeText(readText().replace("\"path\": \"mache\"", "\"path\": \"../gone\"")) }
 
-        val serverFolder = target.resolve("server")
-        ProcessBuilder()
-            .directory(serverFolder)
-            .command("javac", serverFolder.resolve("Test.java").toString())
-            .redirectErrorStream(true)
-            .start()
-            .waitFor()
-
-        ProcessBuilder()
-            .directory(serverFolder)
-            .command("jar", "-cf", "server.jar", "Test.class", "test.json")
-            .redirectErrorStream(true)
-            .start()
-            .waitFor()
-
-        val versionFolder = target.resolve("bundle/META-INF/versions/fake/")
-        versionFolder.createDirectories()
-        serverFolder.resolve("server.jar").copyTo(versionFolder.resolve("server.jar"))
-
-        val oshiFolder = target.resolve("bundle/META-INF/libraries/com/github/oshi/oshi-core/6.6.5/")
-        oshiFolder.createDirectories()
-        oshiFolder.resolve(
-            "oshi-core-6.6.5.jar"
-        ).writeBytes(URI.create("https://libraries.minecraft.net/com/github/oshi/oshi-core/6.6.5/oshi-core-6.6.5.jar").toURL().readBytes())
-        zip(target.resolve("bundle"), target.resolve("bundle.jar"))
+        assertContains(project.gradleRunner().withArguments("help").buildAndFail().output, "which isn't there")
     }
 
-    fun modifyFile(path: Path, action: (content: String) -> String) {
-        path.writeText(action.invoke(path.readText()))
+    private fun Path.project(): ProjectFiles = copyProject("functional_test").also {
+        // Copying doesn't keep it executable
+        it.resolve("papercutw").toFile().setExecutable(true)
     }
 }

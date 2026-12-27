@@ -38,6 +38,7 @@ import org.cadixdev.bombe.asm.analysis.ClassProviderInheritanceProvider
 import org.cadixdev.bombe.asm.jar.ClassProvider
 import org.cadixdev.bombe.jar.JarClassEntry
 import org.cadixdev.bombe.jar.JarEntryTransformer
+import org.cadixdev.bombe.jar.JarResourceEntry
 import org.cadixdev.bombe.type.signature.MethodSignature
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.ListProperty
@@ -161,6 +162,13 @@ class AtJarEntryTransformer(
         val writer = ClassWriter(reader, 0)
         reader.accept(AccessTransformerVisitor(at, context.inheritanceProvider(), writer), 0)
         return JarClassEntry(entry.name, entry.time, writer.toByteArray())
+    }
+
+    /** Leaves out signatures, because Java won't load a signed class that changed. */
+    override fun transform(entry: JarResourceEntry): JarResourceEntry? = entry.takeUnless { it.name.matches(signatureFile) }
+
+    private companion object {
+        val signatureFile = Regex("META-INF/[^/]+\\.(SF|RSA|DSA|EC)")
     }
 }
 

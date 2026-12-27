@@ -31,7 +31,7 @@ import org.gradle.testkit.runner.GradleRunner
 fun Path.copyProject(resourcesProjectName: String): ProjectFiles {
     Paths.get("src/test/resources/$resourcesProjectName")
         .copyRecursivelyTo(this)
-    Git(this)("init").executeSilently()
+    check(ProcessBuilder("git", "init", "-q").directory(toFile()).start().waitFor() == 0)
     return ProjectFiles(this)
 }
 

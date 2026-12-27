@@ -1,8 +1,7 @@
 ## paperweight
 
-`paperweight` consists of three Gradle plugins:
-- `paperweight-core`: Used to build Paper
-- `paperweight-patcher`: Used to create forks of Paper or other `paperweight-patcher`-based forks
+`paperweight` consists of two Gradle plugins:
+- `paperweight-core`: Used to build Paper and its forks
 - `paperweight-userdev`: Used to develop internals plugins using Mojang mappings
 
 ### How to use this for testing:

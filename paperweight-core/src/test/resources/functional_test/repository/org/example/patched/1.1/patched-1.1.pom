@@ -1,0 +1,8 @@
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+  <modelVersion>4.0.0</modelVersion>
+  <groupId>org.example</groupId>
+  <artifactId>patched</artifactId>
+  <version>1.1</version>
+  <!-- There's no jar -->
+  <packaging>pom</packaging>
+</project>

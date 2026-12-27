@@ -22,48 +22,17 @@
 
 package io.papermc.paperweight.core.extension
 
-import io.papermc.paperweight.util.constants.*
 import javax.inject.Inject
-import org.gradle.api.Action
-import org.gradle.api.NamedDomainObjectContainer
-import org.gradle.api.Project
 import org.gradle.api.model.ObjectFactory
-import org.gradle.api.provider.ListProperty
 import org.gradle.api.provider.Property
+import org.gradle.api.provider.Provider
 import org.gradle.kotlin.dsl.*
 
-abstract class PaperweightCoreExtension @Inject constructor(objects: ObjectFactory, project: Project) {
-    val minecraftVersion: Property<String> = objects.property()
-    val minecraftManifestUrl: Property<String> = objects.property<String>().convention(MC_MANIFEST_URL)
-
+abstract class PaperweightCoreExtension @Inject constructor(
+    /** The version in `papercut.lock`. */
+    val minecraftVersion: Provider<String>,
+    objects: ObjectFactory,
+) {
     val mainClass: Property<String> = objects.property<String>().convention("org.bukkit.craftbukkit.Main")
     val bundlerJarName: Property<String> = objects.property<String>().convention("paper")
-
-    val macheRepo: Property<String> = objects.property<String>().convention(PAPER_MAVEN_REPO_URL)
-
-    val gitFilePatches: Property<Boolean> = objects.property<Boolean>().convention(false)
-    val filterPatches: Property<Boolean> = objects.property<Boolean>().convention(true)
-
-    val vanillaJarIncludes: ListProperty<String> = objects.listProperty<String>().convention(
-        listOf("/*.class", "/net/minecraft/**", "/com/mojang/math/**")
-    )
-
-    val paper = objects.newInstance<PaperExtension>(project)
-
-    @Suppress("unused")
-    fun paper(action: Action<in PaperExtension>) {
-        action.execute(paper)
-    }
-
-    val forks: NamedDomainObjectContainer<ForkConfig> = objects.domainObjectContainer(ForkConfig::class) {
-        objects.newInstance<ForkConfig>(it)
-    }
-
-    val activeFork: Property<ForkConfig> = objects.property()
-
-    val updatingMinecraft = objects.newInstance<UpdatingMinecraftExtension>()
-
-    fun updatingMinecraft(action: Action<UpdatingMinecraftExtension>) {
-        action.execute(updatingMinecraft)
-    }
 }
