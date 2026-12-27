@@ -22,137 +22,19 @@
 
 package io.papermc.paperweight.userdev.internal.setup
 
-import io.papermc.paperweight.tasks.*
-import io.papermc.paperweight.userdev.internal.action.FileCollectionValue
+import io.papermc.paperweight.PaperweightException
 import io.papermc.paperweight.userdev.internal.action.StringValue
 import io.papermc.paperweight.userdev.internal.action.WorkDispatcher
-import io.papermc.paperweight.userdev.internal.action.fileValue
-import io.papermc.paperweight.userdev.internal.action.javaLauncherValue
-import io.papermc.paperweight.userdev.internal.action.stringListValue
-import io.papermc.paperweight.userdev.internal.setup.action.ApplyDevBundlePatchesAction
-import io.papermc.paperweight.userdev.internal.setup.action.ExtractFromBundlerAction
-import io.papermc.paperweight.userdev.internal.setup.action.RunCodebookAction
-import io.papermc.paperweight.userdev.internal.setup.action.RunPaperclipAction
-import io.papermc.paperweight.userdev.internal.setup.action.SetupMacheSourcesAction
 import io.papermc.paperweight.userdev.internal.setup.action.VanillaServerJarDownload
 import io.papermc.paperweight.util.*
-import io.papermc.paperweight.util.constants.*
-import io.papermc.paperweight.util.data.mache.*
 import java.nio.file.Path
-import org.gradle.api.artifacts.DependencySet
-import org.gradle.api.file.FileCollection
-import org.gradle.kotlin.dsl.*
+import kotlin.io.path.*
 
+/** Sets up version 9 bundles with papercut. */
 class SetupHandlerImpl(
     private val parameters: UserdevSetup.Parameters,
-    private val bundle: BundleInfo<GenerateDevBundle.DevBundleConfig>,
+    private val bundle: BundleInfo<DevBundleInfo>,
 ) : SetupHandler {
-    private var macheMeta: MacheMeta? = null
-
-    private fun createDispatcher(context: SetupHandler.ExecutionContext): WorkDispatcher {
-        val dispatcher = WorkDispatcher.create(parameters.cache.path)
-        dispatcher.overrideTerminalInputHash(parameters.bundleZipHash.get())
-
-        val javaLauncher = javaLauncherValue(context.javaLauncher)
-        val mcVer = StringValue(bundle.config.minecraftVersion)
-        val bundleZip = fileValue(bundle.zip)
-        dispatcher.provided(
-            javaLauncher,
-            mcVer,
-            bundleZip,
-        )
-
-        val vanillaDownloads = dispatcher.register(
-            "vanillaServerJarDownload",
-            VanillaServerJarDownload(
-                mcVer,
-                dispatcher.outputFile("vanillaServer.jar"),
-                parameters.downloadService.get(),
-            )
-        )
-
-        val applyPaperclip = dispatcher.register(
-            "applyPaperclipPatch",
-            RunPaperclipAction(
-                javaLauncher,
-                bundleZip,
-                StringValue(bundle.config.mojangMappedPaperclipFile),
-                dispatcher.outputFile("output.jar"),
-                vanillaDownloads.serverJar,
-                mcVer,
-            )
-        )
-        dispatcher.provided(applyPaperclip.paperclipPath)
-
-        val extract = dispatcher.register(
-            "extractFromBundler",
-            ExtractFromBundlerAction(
-                vanillaDownloads.serverJar,
-                dispatcher.outputFile("vanillaServer.jar"),
-                dispatcher.outputDir("minecraftLibraries"),
-            )
-        )
-
-        val remap = dispatcher.register(
-            "runCodebook",
-            RunCodebookAction(
-                javaLauncher,
-                stringListValue(macheMeta().remapperArgs),
-                extract.vanillaServerJar,
-                extract.minecraftLibraryJars,
-                FileCollectionValue(context.macheConstantsConfig),
-                FileCollectionValue(context.macheCodebookConfig),
-                dispatcher.outputFile("output.jar"),
-            )
-        )
-        dispatcher.provided(
-            remap.minecraftRemapArgs,
-            remap.constants,
-            remap.codebook,
-        )
-
-        val macheSources = dispatcher.register(
-            "setupMacheSources",
-            SetupMacheSourcesAction(
-                javaLauncher,
-                remap.outputJar,
-                dispatcher.outputFile("output.zip"),
-                extract.minecraftLibraryJars,
-                stringListValue(macheMeta().decompilerArgs),
-                FileCollectionValue(context.macheDecompilerConfig),
-                FileCollectionValue(context.macheConfig),
-            )
-        )
-        dispatcher.provided(
-            macheSources.decompileArgs,
-            macheSources.decompiler,
-            macheSources.mache,
-        )
-
-        val applyPatches = dispatcher.register(
-            "applyDevBundlePatches",
-            ApplyDevBundlePatchesAction(
-                macheSources.outputJar,
-                bundleZip,
-                StringValue(bundle.config.patchDir),
-                dispatcher.outputFile("output.jar"),
-                applyPaperclip.outputJar,
-            )
-        )
-        dispatcher.provided(applyPatches.patchesPath)
-
-        return dispatcher
-    }
-
-    override fun populateCompileConfiguration(context: SetupHandler.ConfigurationContext, dependencySet: DependencySet) {
-        dependencySet.add(context.dependencyFactory.create(context.layout.files(context.setupTask.flatMap { it.mappedServerJar })))
-        dependencySet.add(context.dependencyFactory.create(context.devBundleCoordinates))
-    }
-
-    override fun populateRuntimeConfiguration(context: SetupHandler.ConfigurationContext, dependencySet: DependencySet) {
-        populateCompileConfiguration(context, dependencySet)
-    }
-
     @Volatile
     private var completedOutput: SetupHandler.ArtifactsResult? = null
 
@@ -162,88 +44,63 @@ class SetupHandlerImpl(
             return requireNotNull(completedOutput)
         }
 
-        // If the config cache is reused then the mache config may not be populated
-        setupMacheMeta(context.macheConfig)
-
-        val dispatcher = createDispatcher(context)
-        val request = if (parameters.genSources.get()) {
-            dispatcher.registered<ApplyDevBundlePatchesAction>("applyDevBundlePatches").outputJar
-        } else {
-            dispatcher.registered<RunPaperclipAction>("applyPaperclipPatch").outputJar
+        val args = mutableListOf(
+            "--bundle",
+            bundle.zip.absolutePathString(),
+            "--minecraft",
+            downloadMinecraft().absolutePathString(),
+            "--java",
+            context.javaLauncher.metadata.installationPath.path.absolutePathString(),
+        )
+        if (parameters.genSources.get()) {
+            args += listOf(
+                "--mache",
+                context.macheConfig.singleFile.absolutePath,
+                "--codebook",
+                context.macheCodebookConfig.singleFile.absolutePath,
+                "--constants",
+                context.macheConstantsConfig.singleFile.absolutePath,
+                "--decompiler",
+                context.macheDecompilerConfig.singleFile.absolutePath,
+            )
         }
-        context.withProgressLogger { progressLogger ->
-            dispatcher.dispatch(request) {
+        val serverJar = context.withProgressLogger { progressLogger ->
+            runPapercut(context.papercut.singleFile.absolutePath, parameters.papercutStore.orNull?.path, args) {
+                context.logger.lifecycle(it)
                 progressLogger.progress(it)
             }
         }
-        return SetupHandler.ArtifactsResult(request.get(), null)
+        return SetupHandler.ArtifactsResult(serverJar, null)
             .also { completedOutput = it }
     }
 
+    /** Downloads Mojang's server jar, or finds it in the cache. */
+    private fun downloadMinecraft(): Path {
+        val dispatcher = WorkDispatcher.create(parameters.cache.path)
+        val version = StringValue(bundle.config.minecraft)
+        dispatcher.provided(version)
+        val download = dispatcher.register(
+            "vanillaServerJarDownload",
+            VanillaServerJarDownload(version, dispatcher.outputFile("vanillaServer.jar"), parameters.downloadService.get())
+        )
+        dispatcher.dispatch(download.serverJar)
+        return download.serverJar.get()
+    }
+
+    /** Runs `papercut userdev`, which prints its progress to stderr and the path of the jar to stdout. */
+    private fun runPapercut(papercut: String, store: Path?, args: List<String>, onProgress: (String) -> Unit): Path {
+        val process = ProcessBuilder(listOf(papercut, "userdev") + args)
+            .apply { store?.let { environment()["PAPERCUT_STORE"] = it.absolutePathString() } }
+            .start()
+        process.outputStream.close()
+        // stdout is one line, so it can't fill up while stderr is being read
+        val progress = process.errorStream.bufferedReader().useLines { lines -> lines.onEach(onProgress).toList() }
+        val output = process.inputStream.bufferedReader().readText().trim()
+        if (process.waitFor() != 0) {
+            throw PaperweightException("papercut failed to set up the dev bundle:\n${progress.takeLast(30).joinToString("\n")}")
+        }
+        return Path(output)
+    }
+
     override fun extractReobfMappings(output: Path) = Unit
-
-    private fun macheMeta(): MacheMeta = requireNotNull(macheMeta) { "Mache meta is not setup yet" }
-
-    private fun setupMacheMeta(macheFiles: FileCollection) {
-        if (macheMeta == null) {
-            synchronized(this) {
-                macheMeta = macheFiles.resolveMacheMeta()
-            }
-        }
-    }
-
-    override fun afterEvaluate(context: SetupHandler.ConfigurationContext) {
-        super.afterEvaluate(context)
-        setupMacheMeta(context.project.configurations.getByName(MACHE_CONFIG))
-
-        val configurations = context.project.configurations
-
-        val macheCodebook = configurations.register(MACHE_CODEBOOK_CONFIG) {
-            isTransitive = false
-        }
-        val macheRemapper = configurations.register(MACHE_REMAPPER_CONFIG) {
-            isTransitive = false
-        }
-        val macheDecompiler = configurations.register(MACHE_DECOMPILER_CONFIG) {
-            isTransitive = false
-        }
-        val macheParamMappings = configurations.register(MACHE_PARAM_MAPPINGS_CONFIG) {
-            isTransitive = false
-        }
-        val macheConstants = configurations.register(MACHE_CONSTANTS_CONFIG) {
-            isTransitive = false
-        }
-
-        context.project.tasks.withType(UserdevSetupTask::class).configureEach {
-            macheCodebookConfig.from(macheCodebook)
-            macheRemapperConfig.from(macheRemapper)
-            macheDecompilerConfig.from(macheDecompiler)
-            macheParamMappingsConfig.from(macheParamMappings)
-            macheConstantsConfig.from(macheConstants)
-        }
-
-        macheMeta().addDependencies(context.project)
-        macheMeta().addRepositories(context.project)
-    }
-
-    override val minecraftVersion: String
-        get() = bundle.config.minecraftVersion
-
-    override val pluginRemapArgs: List<String>
-        get() = bundle.config.pluginRemapArgs
-
-    override val paramMappings: MavenDep?
-        get() = null
-
-    override val decompiler: MavenDep?
-        get() = null
-
-    override val remapper: MavenDep?
-        get() = null
-
-    override val mache: MavenDep
-        get() = bundle.config.mache
-
-    override val libraryRepositories: List<String>
-        get() = bundle.config.libraryRepositories
 }

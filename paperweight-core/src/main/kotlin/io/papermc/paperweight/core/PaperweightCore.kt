@@ -22,182 +22,129 @@
 
 package io.papermc.paperweight.core
 
-import io.papermc.paperweight.DownloadService
+import io.papermc.papercut.gradle.Papercut
+import io.papermc.papercut.gradle.PapercutJar
+import io.papermc.papercut.gradle.PapercutLock
+import io.papermc.papercut.gradle.PapercutProjectPlugin
+import io.papermc.paperweight.PaperweightException
 import io.papermc.paperweight.attribute.MacheOutput
+import io.papermc.paperweight.attribute.MacheSide
 import io.papermc.paperweight.core.extension.PaperweightCoreExtension
-import io.papermc.paperweight.core.taskcontainers.CoreTasks
 import io.papermc.paperweight.core.taskcontainers.DevBundleTasks
 import io.papermc.paperweight.core.taskcontainers.PaperclipTasks
-import io.papermc.paperweight.core.tasks.patchroulette.PatchRouletteTasks
-import io.papermc.paperweight.core.util.coreExt
-import io.papermc.paperweight.tasks.*
 import io.papermc.paperweight.util.*
 import io.papermc.paperweight.util.constants.*
-import io.papermc.paperweight.util.data.mache.*
+import java.nio.file.Path
 import javax.inject.Inject
 import kotlin.io.path.*
 import org.gradle.api.Plugin
 import org.gradle.api.Project
-import org.gradle.api.artifacts.dsl.DependencyFactory
-import org.gradle.api.file.ProjectLayout
-import org.gradle.api.model.ObjectFactory
+import org.gradle.api.artifacts.ModuleDependency
+import org.gradle.api.component.SoftwareComponentFactory
 import org.gradle.api.plugins.JavaPlugin
 import org.gradle.api.plugins.JavaPluginExtension
-import org.gradle.api.provider.Property
+import org.gradle.api.provider.Provider
 import org.gradle.api.tasks.Delete
 import org.gradle.api.tasks.SourceSet
+import org.gradle.api.tasks.TaskProvider
 import org.gradle.api.tasks.bundling.AbstractArchiveTask
+import org.gradle.api.tasks.compile.JavaCompile
 import org.gradle.kotlin.dsl.*
 
 abstract class PaperweightCore : Plugin<Project> {
     @get:Inject
-    abstract val layout: ProjectLayout
+    abstract val softwareComponents: SoftwareComponentFactory
 
-    @get:Inject
-    abstract val dependencyFactory: DependencyFactory
+    override fun apply(target: Project) = with(target) {
+        Git.checkForGit(providers)
+        printId<PaperweightCore>("paperweight-core", gradle)
+        apply<PapercutProjectPlugin>()
 
-    @get:Inject
-    abstract val objects: ObjectFactory
+        val folder = Papercut.folder(this) ?: throw PaperweightException("There's no papercut.json for $path")
+        val lock = PapercutLock.of(this)
+        val ext = extensions.create<PaperweightCoreExtension>(PAPERWEIGHT_EXTENSION, lock.map { it.minecraft })
 
-    override fun apply(target: Project) {
-        Git.checkForGit(target.providers)
-        printId<PaperweightCore>("paperweight-core", target.gradle)
-
-        val ext = target.extensions.create<PaperweightCoreExtension>(PAPERWEIGHT_EXTENSION, target)
-
-        target.gradle.sharedServices.registerIfAbsent(DOWNLOAD_SERVICE_NAME, DownloadService::class) {
-            parameters.projectPath.set(target.projectDir)
-        }
-
-        target.tasks.register<Delete>("cleanCache") {
+        tasks.register<Delete>("cleanCache") {
             group = GENERAL_TASK_GROUP
             description = "Delete the project setup cache and task outputs."
             delete(layout.cache)
         }
 
-        target.configurations.create(REMAPPER_CONFIG) {
-            defaultDependencies {
-                // Join list to avoid relocations breaking the string
-                val coordinates = "${listOf("net", "fabricmc").joinToString(".")}:tiny-remapper:${LibraryVersions.TINY_REMAPPER}:fat"
-                val remapper = dependencyFactory.create(coordinates).also { it.isTransitive = false }
-                add(remapper)
-            }
-        }
-        target.configurations.create(PAPERCLIP_CONFIG)
-        val macheConfig = target.configurations.create(MACHE_CONFIG) {
-            attributes.attribute(MacheOutput.ATTRIBUTE, objects.named(MacheOutput.ZIP))
-        }
-        target.configurations.register(MACHE_CODEBOOK_CONFIG) { isTransitive = false }
-        target.configurations.register(MACHE_REMAPPER_CONFIG) { isTransitive = false }
-        target.configurations.register(MACHE_DECOMPILER_CONFIG) { isTransitive = false }
-        target.configurations.register(MACHE_PARAM_MAPPINGS_CONFIG) { isTransitive = false }
-        target.configurations.register(MACHE_CONSTANTS_CONFIG) { isTransitive = false }
-        val macheMinecraftLibrariesConfig = target.configurations.register(MACHE_MINECRAFT_LIBRARIES_CONFIG) {
-            extendsFrom(macheConfig)
-        }
-        target.configurations.register(MACHE_MINECRAFT_CONFIG) {
-            extendsFrom(macheMinecraftLibrariesConfig.get())
-        }
-        target.configurations.consumable(MAPPED_JAR_OUTGOING_CONFIG) // For source generator modules
-        target.configurations.register(JST_CONFIG) {
-            defaultDependencies {
-                // add(project.dependencies.create("net.neoforged.jst:jst-cli-bundle:${LibraryVersions.JST}"))
-                add(target.dependencies.create("io.papermc.jst:jst-cli-bundle:${LibraryVersions.JST}"))
-            }
+        configurations.register(PAPERCLIP_CONFIG)
+        configureMinecraftLibraries(lock)
+
+        val serverJar = registerPapercutJar("mojangServerJar", "server-jar", folder)
+        val minecraftJar = registerPapercutJar("minecraftJar", "minecraft-jar", folder)
+        configurations.consumable(MINECRAFT_JAR_CONFIG) {
+            // For source generator modules
+            outgoing.artifact(minecraftJar.flatMap { it.output })
         }
 
-        // impl extends minecraft
-        target.configurations.named(JavaPlugin.IMPLEMENTATION_CONFIGURATION_NAME) {
-            extendsFrom(macheMinecraftLibrariesConfig.get())
-        }
-
-        if (target.providers.gradleProperty("paperweight.dev").orNull == "true") {
-            target.tasks.register<CreateDiffOutput>("diff") {
-                inputDir.convention(ext.paper.paperServerDir.map { it.dir("src/main/java") })
-                val prop = target.providers.gradleProperty("paperweight.diff.output")
-                if (prop.isPresent) {
-                    baseDir.convention(layout.projectDirectory.dir(prop))
-                }
-            }
-        }
-
-        val mache: Property<MacheMeta> = objects.property()
-        val tasks = CoreTasks(target, mache)
-        val devBundleTasks = DevBundleTasks(target, tasks)
-
-        target.configurations.named(MAPPED_JAR_OUTGOING_CONFIG) {
-            outgoing.artifact(tasks.macheRemapJar)
-        }
-        target.configurations.named(MACHE_MINECRAFT_CONFIG) {
-            withDependencies {
-                val minecraftJar = dependencyFactory.create(
-                    layout.files(tasks.macheRemapJar.flatMap { it.outputJar })
-                )
-                add(minecraftJar)
-            }
-        }
-
-        val serverJar = target.tasks.named("jar", AbstractArchiveTask::class).flatMap { it.archiveFile }
-
+        val jar = tasks.named<AbstractArchiveTask>(JavaPlugin.JAR_TASK_NAME).flatMap { it.archiveFile }
         PaperclipTasks(
-            target,
+            this,
+            folder,
             ext.bundlerJarName,
             ext.mainClass,
-            tasks.extractFromBundler.flatMap { it.versionJson },
-            tasks.extractFromBundler.flatMap { it.serverLibrariesList },
-            tasks.downloadServerJar.flatMap { it.outputJar },
-            serverJar,
+            serverJar.flatMap { it.output },
+            jar,
             ext.minecraftVersion,
         )
 
-        target.afterEvaluate {
-            // add Minecraft source dirs
+        val devBundleTasks = DevBundleTasks(this, folder, serverJar.flatMap { it.output }, jar)
+        // Only when asked for, so other projects don't see these variants
+        if (providers.gradleProperty("publishDevBundle").isPresent) {
+            devBundleTasks.createComponent(this, softwareComponents)
+        }
+
+        val sources = layout.projectDirectory.dir("src/minecraft/java")
+        tasks.named<JavaCompile>(JavaPlugin.COMPILE_JAVA_TASK_NAME) {
+            doFirst {
+                if (sources.path.notExists()) {
+                    throw PaperweightException("There are no Minecraft sources yet. Run `./papercutw apply` first")
+                }
+            }
+        }
+
+        afterEvaluate {
             // for some reason doing this in #apply instead of afterEvaluate causes fork compileJava to take 5x longer (due to order of source dirs)
-            target.extensions.configure<JavaPluginExtension> {
+            extensions.configure<JavaPluginExtension> {
                 sourceSets.named(SourceSet.MAIN_SOURCE_SET_NAME) {
-                    java {
-                        srcDirs(this@PaperweightCore.layout.projectDirectory.dir("src/minecraft/java"))
-                    }
-                    resources {
-                        srcDirs(this@PaperweightCore.layout.projectDirectory.dir("src/minecraft/resources"))
-                    }
+                    java.srcDir(sources)
+                    resources.srcDir(layout.projectDirectory.dir("src/minecraft/resources"))
                 }
-            }
-
-            repositories {
-                maven(ext.macheRepo) {
-                    name = MACHE_REPO_NAME
-                    content { onlyForConfigurations(MACHE_CONFIG) }
-                }
-            }
-
-            // load mache
-            mache.set(configurations.resolveMacheMeta())
-            mache.get().addRepositories(this)
-            mache.get().addDependencies(this)
-
-            tasks.afterEvaluate()
-
-            devBundleTasks.configureAfterEvaluate(
-                serverJar,
-            )
-
-            if (coreExt.updatingMinecraft.oldPaperCommit.isPresent || target.providers.gradleProperty("updatingMinecraft").orNull == "true") {
-                tasks.paperPatchingTasks.applySourcePatches.configure {
-                    additionalRemote = layout.cache.resolve(
-                        "$OLD_PAPER_PATH/${coreExt.updatingMinecraft.oldPaperCommit.get()}/paper-server/src/minecraft/java"
-                    ).absolutePathString()
-                    emitRejects = false
-                }
-
-                PatchRouletteTasks(
-                    target,
-                    "paper",
-                    coreExt.minecraftVersion,
-                    coreExt.paper.rejectsDir,
-                    layout.projectDirectory.dir("src/minecraft/java"),
-                )
             }
         }
     }
+
+    /** Puts the libraries of the mache papercut uses on the server's classpath. */
+    private fun Project.configureMinecraftLibraries(lock: Provider<PapercutLock>) {
+        val mache = configurations.register(MACHE_CONFIG) {
+            attributes.attribute(MacheOutput.ATTRIBUTE, objects.named(MacheOutput.ZIP))
+            dependencies.addLater(lock.map { dependencyFactory.create(it.mache) })
+        }
+        val libraries = configurations.register(MACHE_MINECRAFT_LIBRARIES_CONFIG) {
+            dependencies.addAllLater(
+                mache.map { config ->
+                    config.dependencies.withType<ModuleDependency>().map {
+                        it.copy().attributes {
+                            attribute(MacheOutput.ATTRIBUTE, objects.named(MacheOutput.LIBRARIES))
+                            attribute(MacheSide.ATTRIBUTE, objects.named(MacheSide.SERVER))
+                        }
+                    }
+                }
+            )
+        }
+        configurations.named(JavaPlugin.IMPLEMENTATION_CONFIGURATION_NAME) {
+            extendsFrom(libraries.get())
+        }
+    }
+
+    private fun Project.registerPapercutJar(name: String, papercutCommand: String, projectFolder: Path): TaskProvider<PapercutJar> =
+        tasks.register<PapercutJar>(name) {
+            group = INTERNAL_TASK_GROUP
+            folder = projectFolder.toFile()
+            command = papercutCommand
+            output = layout.buildDirectory.file("papercut/$papercutCommand.jar")
+        }
 }

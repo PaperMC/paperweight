@@ -32,7 +32,23 @@ interface DevBundleOutput : Named {
             DevBundleOutput::class.java
         )
 
+        /** The patches and Paperclip. Also has [VERSION_ATTRIBUTE] and [MINECRAFT_VERSION_ATTRIBUTE]. */
         const val ZIP = "zip"
+
+        /** No files, only a dependency on mache. */
+        const val MACHE = "mache"
+
         const val SERVER_DEPENDENCIES = "serverDependencies"
+
+        /** The bundle's data version. Bundles older than version 9 don't have it, they only say it in the zip. */
+        val VERSION_ATTRIBUTE: Attribute<Int> = Attribute.of(
+            "io.papermc.paperweight.dev-bundle-version",
+            Int::class.javaObjectType
+        )
+
+        val MINECRAFT_VERSION_ATTRIBUTE: Attribute<String> = Attribute.of(
+            "io.papermc.minecraft-version",
+            String::class.java
+        )
     }
 }

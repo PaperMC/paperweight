@@ -50,12 +50,3 @@ abstract class JavaLauncherTask : BaseTask(), JavaLauncherTaskBase {
         launcher.convention(defaultJavaLauncher(project))
     }
 }
-
-abstract class JavaLauncherZippedTask : ZippedTask(), JavaLauncherTaskBase {
-
-    override fun init() {
-        super.init()
-
-        launcher.convention(defaultJavaLauncher(project))
-    }
-}

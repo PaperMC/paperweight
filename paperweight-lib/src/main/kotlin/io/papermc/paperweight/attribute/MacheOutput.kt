@@ -33,6 +33,9 @@ interface MacheOutput : Named {
         )
 
         const val ZIP = "zip"
-        const val SERVER_DEPENDENCIES = "serverDependencies"
+        const val LIBRARIES = "minecraftLibraries"
+        const val CODEBOOK = "codebook"
+        const val CONSTANTS = "constants"
+        const val DECOMPILER = "decompiler"
     }
 }

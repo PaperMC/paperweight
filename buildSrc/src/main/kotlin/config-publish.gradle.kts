@@ -19,7 +19,7 @@ if (noRelocate) {
 
 val shade = configurations.create("shade")
 configurations.implementation {
-    extendsFrom(shade)
+    extendsFrom(shade, configurations.shadow.get())
 }
 
 configurations.shadowRuntimeElements {
@@ -90,16 +90,12 @@ val shadowJar = tasks.named<ShadowJar>("shadowJar") {
         /* -> */ "org.jheaps",
         /* -> */ "com.google.errorprone.annotations",
         /* -> */ "org.objectweb.asm",
-        "io.sigpipe.jbsdiff",
         /* -> */ "org.tukaani.xz",
         /* -> */ "org.apache.commons",
         "net.fabricmc",
         "org.apache.hc",
         "org.cadixdev",
         /* -> */ "me.jamiemansfield",
-        "org.eclipse.jgit",
-        /* -> */ "com.googlecode.javaewah",
-        /* -> */ "com.googlecode.javaewah32",
         "kotlinx.coroutines",
         //"org.slf4j",
         // used by multiple

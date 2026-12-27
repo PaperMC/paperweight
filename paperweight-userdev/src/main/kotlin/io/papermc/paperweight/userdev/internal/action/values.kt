@@ -100,7 +100,6 @@ interface DirectoryValue : Value<Path> {
 }
 
 fun fileValue(path: Path): FileValue = FileValueImpl(path)
-fun directoryValue(path: Path): DirectoryValue = DirectoryValueImpl(path)
 
 class ListValue<T>(private val values: List<Value<T>>) : Value<List<T>> {
     override fun get(): List<T> = values.map { it.get() }
@@ -114,20 +113,10 @@ fun stringListValue(values: List<String>): ListValue<String> {
     return ListValue(values.map { StringValue(it) })
 }
 
-fun fileListValue(files: List<Path>): ListValue<Path> {
-    return ListValue(files.map { fileValue(it) })
-}
-
 class FileValueImpl(private val path: Path) : FileValue {
     override fun get(): Path = path
 
     override fun toString(): String = "FileValueImpl('$path')"
-}
-
-class DirectoryValueImpl(private val path: Path) : DirectoryValue {
-    override fun get(): Path = path
-
-    override fun toString(): String = "DirectoryValueImpl('$path')"
 }
 
 abstract class FileSystemLocationOutputValue(

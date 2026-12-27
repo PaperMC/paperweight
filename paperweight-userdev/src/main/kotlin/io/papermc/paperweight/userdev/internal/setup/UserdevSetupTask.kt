@@ -87,6 +87,10 @@ abstract class UserdevSetupTask : JavaLauncherTask() {
     @get:CompileClasspath
     abstract val macheCodebookConfig: ConfigurableFileCollection
 
+    @get:InputFiles
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val papercut: ConfigurableFileCollection
+
     @get:OutputFile
     abstract val mappedServerJar: RegularFileProperty
 
@@ -123,6 +127,7 @@ abstract class UserdevSetupTask : JavaLauncherTask() {
             macheParamMappingsConfig,
             macheConstantsConfig,
             macheCodebookConfig,
+            papercut,
         )
 
         val result: SetupHandler.ArtifactsResult

@@ -22,14 +22,22 @@
 
 package io.papermc.paperweight.core.taskcontainers
 
+import io.papermc.papercut.gradle.PapercutDevBundle
+import io.papermc.paperweight.attribute.DevBundleOutput
 import io.papermc.paperweight.core.taskcontainers.PaperclipTasks.Companion.registerVersionArtifact
 import io.papermc.paperweight.core.util.coreExt
 import io.papermc.paperweight.tasks.*
 import io.papermc.paperweight.util.*
 import io.papermc.paperweight.util.constants.*
+import io.papermc.paperweight.util.data.*
+import java.nio.file.Path
 import org.gradle.api.Project
-import org.gradle.api.artifacts.repositories.MavenArtifactRepository
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+import org.gradle.api.artifacts.component.ProjectComponentIdentifier
+import org.gradle.api.attributes.Usage
+import org.gradle.api.component.SoftwareComponentFactory
 import org.gradle.api.file.RegularFile
+import org.gradle.api.plugins.JavaPlugin
 import org.gradle.api.plugins.JavaPluginExtension
 import org.gradle.api.provider.Provider
 import org.gradle.api.tasks.TaskContainer
@@ -38,51 +46,79 @@ import org.gradle.kotlin.dsl.*
 @Suppress("MemberVisibilityCanBePrivate")
 class DevBundleTasks(
     project: Project,
-    private val coreTasks: CoreTasks,
+    projectFolder: Path,
+    mojangServerJar: Provider<RegularFile>,
+    serverJar: Provider<RegularFile>,
     tasks: TaskContainer = project.tasks,
 ) {
     val serverBundlerForDevBundle = tasks.register<CreateBundlerJar>("serverBundlerForDevBundle") {
         mainClass.set(project.coreExt.mainClass)
         paperclip.from(project.configurations.named(PAPERCLIP_CONFIG))
-        serverLibrariesList.set(coreTasks.extractFromBundler.flatMap { it.serverLibrariesList })
-        vanillaBundlerJar.set(coreTasks.downloadServerJar.flatMap { it.outputJar })
+        vanillaBundlerJar.set(mojangServerJar)
+        versionArtifacts {
+            registerVersionArtifact(project.coreExt.bundlerJarName.get(), project.coreExt.minecraftVersion, serverJar)
+        }
     }
 
-    val paperclipForDevBundle = tasks.register<CreatePaperclipJar>("paperclipForDevBundle") {
-        bundlerJar.set(serverBundlerForDevBundle.flatMap { it.outputZip })
-        libraryChangesJson.set(serverBundlerForDevBundle.flatMap { it.libraryChangesJson })
-        originalBundlerJar.set(coreTasks.downloadServerJar.flatMap { it.outputJar })
-        mcVersion.set(project.coreExt.minecraftVersion)
-    }
-
-    val generateDevelopmentBundle = tasks.register<GenerateDevBundle>("generateDevelopmentBundle") {
+    val generateDevelopmentBundle = tasks.register<PapercutDevBundle>("generateDevelopmentBundle") {
         group = "bundling"
 
-        devBundleFile.set(project.layout.buildDirectory.file("libs/paperweight-development-bundle-${project.version}.zip"))
-        sourceDirectories.from(
-            project.extensions.getByType(JavaPluginExtension::class).sourceSets
-                .getByName("main")
-                .allJava
-        )
-        vanillaJavaDir.set(coreTasks.extractMacheSourcesForDevBundle.flatMap { it.outputDir })
-
-        minecraftVersion.set(project.coreExt.minecraftVersion)
-        mojangMappedPaperclipFile.set(paperclipForDevBundle.flatMap { it.outputZip })
+        folder = projectFolder.toFile()
+        bundlerJar = serverBundlerForDevBundle.flatMap { it.outputZip }
+        sources.from(project.extensions.getByType<JavaPluginExtension>().sourceSets.named("main").map { it.java.sourceDirectories })
+        compileLibraries = project.libraries(JavaPlugin.COMPILE_CLASSPATH_CONFIGURATION_NAME)
+        runtimeLibraries = project.libraries(JavaPlugin.RUNTIME_CLASSPATH_CONFIGURATION_NAME)
+        output = project.layout.buildDirectory.file("libs/paperweight-development-bundle-${project.version}.zip")
     }
 
-    fun configureAfterEvaluate(serverJar: Provider<RegularFile>) {
-        serverBundlerForDevBundle {
-            versionArtifacts {
-                registerVersionArtifact(
-                    project.coreExt.bundlerJarName.get(),
-                    coreTasks.extractFromBundler.flatMap { it.versionJson },
-                    serverJar,
-                )
+    /** The exact names of everything on a classpath. */
+    private fun Project.libraries(classpath: String): Provider<List<String>> =
+        configurations.named(classpath).flatMap { it.incoming.artifacts.resolvedArtifacts }.map { artifacts ->
+            artifacts
+                .filter { it.id.componentIdentifier is ModuleComponentIdentifier || it.id.componentIdentifier is ProjectComponentIdentifier }
+                .map { ModuleId.of(it.id, it.variant) }
+                .distinct()
+                .sorted()
+                .map { it.toString() }
+        }
+
+    /** Makes the `devBundle` component, which a build file only has to publish. */
+    fun createComponent(project: Project, components: SoftwareComponentFactory) {
+        val component = components.adhoc("devBundle")
+        project.components.add(component)
+
+        val zip = project.configurations.consumable("devBundle") {
+            attributes {
+                attribute(DevBundleOutput.ATTRIBUTE, project.objects.named(DevBundleOutput.ZIP))
+                attribute(DevBundleOutput.VERSION_ATTRIBUTE, PapercutDevBundle.FORMAT_VERSION)
+                attributeProvider(DevBundleOutput.MINECRAFT_VERSION_ATTRIBUTE, project.coreExt.minecraftVersion)
             }
+            outgoing.artifact(generateDevelopmentBundle.flatMap { it.output })
         }
-        generateDevelopmentBundle {
-            macheUrl.set(project.repositories.named<MavenArtifactRepository>(MACHE_REPO_NAME).map { it.url.toString() })
-            macheDep.set(determineArtifactCoordinates(project.configurations.getByName(MACHE_CONFIG)).single())
+        component.addVariantsFromConfiguration(zip.get()) {}
+
+        val mache = project.configurations.consumable("devBundleMache") {
+            attributes.attribute(DevBundleOutput.ATTRIBUTE, project.objects.named(DevBundleOutput.MACHE))
+            extendsFrom(project.configurations.getByName(MACHE_CONFIG))
         }
+        component.addVariantsFromConfiguration(mache.get()) {}
+
+        val runtime = project.configurations.consumable("serverRuntimeClasspath") {
+            attributes {
+                attribute(DevBundleOutput.ATTRIBUTE, project.objects.named(DevBundleOutput.SERVER_DEPENDENCIES))
+                attribute(Usage.USAGE_ATTRIBUTE, project.objects.named(Usage.JAVA_RUNTIME))
+            }
+            extendsFrom(project.configurations.getByName(JavaPlugin.RUNTIME_CLASSPATH_CONFIGURATION_NAME))
+        }
+        component.addVariantsFromConfiguration(runtime.get()) { mapToMavenScope("runtime") }
+
+        val compile = project.configurations.consumable("serverCompileClasspath") {
+            attributes {
+                attribute(DevBundleOutput.ATTRIBUTE, project.objects.named(DevBundleOutput.SERVER_DEPENDENCIES))
+                attribute(Usage.USAGE_ATTRIBUTE, project.objects.named(Usage.JAVA_API))
+            }
+            extendsFrom(project.configurations.getByName(JavaPlugin.COMPILE_CLASSPATH_CONFIGURATION_NAME))
+        }
+        component.addVariantsFromConfiguration(compile.get()) { mapToMavenScope("compile") }
     }
 }

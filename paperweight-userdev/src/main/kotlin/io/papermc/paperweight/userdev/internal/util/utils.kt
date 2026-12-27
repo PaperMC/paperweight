@@ -30,7 +30,10 @@ import java.time.Duration
 import kotlin.io.path.*
 import kotlin.streams.asSequence
 import org.gradle.api.Project
+import org.gradle.api.model.ObjectFactory
+import org.gradle.api.provider.Property
 import org.gradle.api.provider.Provider
+import org.gradle.kotlin.dsl.*
 
 fun formatNs(ns: Long): String {
     val ms = ns / 1_000_000
@@ -138,4 +141,26 @@ fun cleanSharedCaches(target: Project, root: Path) {
             parent = parent.parent
         }
     }
+}
+
+fun <P : Property<*>> P.changesDisallowed(): P = apply { disallowChanges() }
+
+fun isIDEASync(): Boolean =
+    java.lang.Boolean.getBoolean("idea.sync.active")
+
+inline fun <reified T : Any> ObjectFactory.providerSet(
+    vararg providers: Provider<out T>
+): Provider<Set<T>> {
+    if (providers.isEmpty()) {
+        return setProperty()
+    }
+    var current: Provider<Set<T>>? = null
+    for (provider in providers) {
+        if (current == null) {
+            current = provider.map { setOf(it) }
+        } else {
+            current = current.zip(provider) { set, add -> set + add }
+        }
+    }
+    return current!!
 }

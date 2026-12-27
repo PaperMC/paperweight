@@ -22,8 +22,6 @@
 
 package io.papermc.paperweight.util
 
-import java.io.InputStream
-import java.io.OutputStream
 import java.net.URI
 import java.nio.file.FileSystem
 import java.nio.file.FileSystemNotFoundException
@@ -32,12 +30,9 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.PathMatcher
 import java.nio.file.attribute.DosFileAttributeView
-import java.util.Arrays
 import java.util.stream.Collectors
 import java.util.stream.Stream
 import java.util.stream.StreamSupport
-import java.util.zip.GZIPInputStream
-import java.util.zip.GZIPOutputStream
 import kotlin.io.path.*
 import kotlin.streams.asSequence
 import org.gradle.api.Project
@@ -50,8 +45,6 @@ import org.gradle.api.provider.Provider
 // utils for dealing with java.nio.file.Path and java.io.File
 
 fun FileSystemLocationProperty<*>.set(path: Path?) = set(path?.toFile())
-fun <P : FileSystemLocationProperty<*>> P.pathProvider(path: Provider<Path>) = apply { fileProvider(path.map { it.toFile() }) }
-
 fun DirectoryProperty.convention(project: Project, path: Provider<Path>) = convention(project.layout.dir(path.map { it.toFile() }))
 fun RegularFileProperty.convention(project: Project, path: Provider<Path>) = convention(project.layout.file(path.map { it.toFile() }))
 fun DirectoryProperty.convention(project: Project, path: Path) = convention(project.layout.dir(project.provider { path.toFile() }))
@@ -128,67 +121,18 @@ fun Path.copyRecursivelyTo(target: Path) {
     }
 }
 
-fun InputStream.gzip(): GZIPInputStream = GZIPInputStream(this)
-
-fun OutputStream.gzip(): GZIPOutputStream = GZIPOutputStream(this)
-
 fun ProcessBuilder.directory(path: Path?): ProcessBuilder = directory(path?.toFile())
 
 fun Path.hashFile(algorithm: HashingAlgorithm): ByteArray = inputStream().use { input -> input.hash(algorithm) }
 
 fun Path.sha256asHex(): String = hashFile(HashingAlgorithm.SHA256).asHexString()
 
-fun Path.contentEquals(two: InputStream, bufferSizeBytes: Int = 8192): Boolean {
-    inputStream().use { one ->
-        val bufOne = ByteArray(bufferSizeBytes)
-        val bufTwo = ByteArray(bufferSizeBytes)
-
-        while (true) {
-            val readOne = one.read(bufOne)
-            val readTwo = two.read(bufTwo)
-
-            if (readOne != readTwo) {
-                // length differs
-                return false
-            }
-
-            if (readOne == -1) {
-                // end of content
-                break
-            }
-
-            if (!Arrays.equals(bufOne, 0, readOne, bufTwo, 0, readOne)) {
-                // content differs
-                return false
-            }
-        }
-    }
-
-    return true
-}
-
-fun Path.contentEquals(file: Path, bufferSizeBytes: Int = 8192): Boolean = file.inputStream().use { two ->
-    contentEquals(two, bufferSizeBytes)
-}
-
 fun Path.withDifferentExtension(ext: String): Path = resolveSibling("$nameWithoutExtension.$ext")
 
 fun relativeCopy(baseDir: Path, file: Path, outputDir: Path) {
-    relativeCopyOrMove(baseDir, file, outputDir, false)
-}
-
-fun relativeMove(baseDir: Path, file: Path, outputDir: Path) {
-    relativeCopyOrMove(baseDir, file, outputDir, true)
-}
-
-private fun relativeCopyOrMove(baseDir: Path, file: Path, outputDir: Path, move: Boolean) {
     val destination = outputDir.resolve(file.relativeTo(baseDir).invariantSeparatorsPathString)
     destination.parent.createDirectories()
-    if (move) {
-        file.moveTo(destination, overwrite = true)
-    } else {
-        file.copyTo(destination, overwrite = true)
-    }
+    file.copyTo(destination, overwrite = true)
 }
 
 val FileSystemLocation.path: Path

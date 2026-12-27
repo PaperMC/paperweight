@@ -26,7 +26,6 @@ import io.papermc.paperweight.DownloadService
 import io.papermc.paperweight.userdev.internal.action.CacheManager
 import io.papermc.paperweight.util.*
 import java.nio.file.Path
-import org.gradle.api.artifacts.DependencySet
 import org.gradle.api.file.RegularFileProperty
 import org.gradle.api.provider.Property
 import org.gradle.api.services.BuildService
@@ -41,6 +40,9 @@ abstract class UserdevSetup : BuildService<UserdevSetup.Parameters>, SetupHandle
         val downloadService: Property<DownloadService>
         val genSources: Property<Boolean>
 
+        /** papercut's store. Only set when shared caches are off. */
+        val papercutStore: RegularFileProperty
+
         val bundleZip: RegularFileProperty
         val bundleZipHash: Property<String>
 
@@ -49,7 +51,11 @@ abstract class UserdevSetup : BuildService<UserdevSetup.Parameters>, SetupHandle
         val delayCleanupBy: Property<Long>
     }
 
-    private val setup: SetupHandler = SetupHandler.create(parameters)
+    private val setup: SetupHandler by lazy { SetupHandler.create(parameters) }
+
+    /** For bundles older than version 9, which only say this in the zip. */
+    val dependencies: BundleDependencies
+        get() = setup as BundleDependencies
 
     override fun onFinish(event: FinishEvent?) {
         // no-op, a workaround to keep the service alive for the entire build
@@ -66,14 +72,6 @@ abstract class UserdevSetup : BuildService<UserdevSetup.Parameters>, SetupHandle
     }
 
     // begin delegate to setup
-    override fun populateCompileConfiguration(context: SetupHandler.ConfigurationContext, dependencySet: DependencySet) {
-        setup.populateCompileConfiguration(context, dependencySet)
-    }
-
-    override fun populateRuntimeConfiguration(context: SetupHandler.ConfigurationContext, dependencySet: DependencySet) {
-        setup.populateRuntimeConfiguration(context, dependencySet)
-    }
-
     override fun generateArtifacts(context: SetupHandler.ExecutionContext): SetupHandler.ArtifactsResult {
         return setup.generateArtifacts(context)
     }
@@ -81,33 +79,5 @@ abstract class UserdevSetup : BuildService<UserdevSetup.Parameters>, SetupHandle
     override fun extractReobfMappings(output: Path) {
         setup.extractReobfMappings(output)
     }
-
-    override fun afterEvaluate(context: SetupHandler.ConfigurationContext) {
-        setup.afterEvaluate(context)
-    }
-
-    override val minecraftVersion: String
-        get() = setup.minecraftVersion
-
-    override val deobfNamespace: String
-        get() = setup.deobfNamespace
-
-    override val pluginRemapArgs: List<String>
-        get() = setup.pluginRemapArgs
-
-    override val paramMappings: MavenDep?
-        get() = setup.paramMappings
-
-    override val decompiler: MavenDep?
-        get() = setup.decompiler
-
-    override val remapper: MavenDep?
-        get() = setup.remapper
-
-    override val mache: MavenDep?
-        get() = setup.mache
-
-    override val libraryRepositories: List<String>
-        get() = setup.libraryRepositories
     // end delegate to setup
 }

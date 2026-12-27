@@ -23,35 +23,26 @@
 package io.papermc.paperweight.userdev.internal.setup
 
 import io.papermc.paperweight.PaperweightException
-import io.papermc.paperweight.tasks.*
 import io.papermc.paperweight.userdev.internal.setup.v2.DevBundleV2
 import io.papermc.paperweight.userdev.internal.setup.v2.SetupHandlerImplV2
 import io.papermc.paperweight.userdev.internal.setup.v5.DevBundleV5
 import io.papermc.paperweight.userdev.internal.setup.v5.SetupHandlerImplV5
 import io.papermc.paperweight.userdev.internal.setup.v7.DevBundleV7
 import io.papermc.paperweight.userdev.internal.setup.v7.SetupHandlerImplV7
+import io.papermc.paperweight.userdev.internal.setup.v8.DevBundleV8
+import io.papermc.paperweight.userdev.internal.setup.v8.SetupHandlerImplV8
 import io.papermc.paperweight.util.*
-import io.papermc.paperweight.util.constants.*
 import java.nio.file.Path
-import org.gradle.api.Project
-import org.gradle.api.artifacts.DependencySet
-import org.gradle.api.artifacts.dsl.DependencyFactory
 import org.gradle.api.file.FileCollection
 import org.gradle.api.file.ProjectLayout
 import org.gradle.api.logging.Logger
-import org.gradle.api.tasks.TaskProvider
 import org.gradle.internal.logging.progress.ProgressLogger
 import org.gradle.internal.logging.progress.ProgressLoggerFactory
 import org.gradle.jvm.toolchain.JavaLauncher
-import org.gradle.jvm.toolchain.JavaToolchainService
-import org.gradle.kotlin.dsl.*
 import org.gradle.workers.WorkerExecutor
 
+/** Makes the server jar from a dev bundle. */
 interface SetupHandler {
-    fun populateCompileConfiguration(context: ConfigurationContext, dependencySet: DependencySet)
-
-    fun populateRuntimeConfiguration(context: ConfigurationContext, dependencySet: DependencySet)
-
     data class ArtifactsResult(
         val mainOutput: Path,
         val legacyOutput: Path?,
@@ -60,59 +51,6 @@ interface SetupHandler {
     fun generateArtifacts(context: ExecutionContext): ArtifactsResult
 
     fun extractReobfMappings(output: Path)
-
-    fun afterEvaluate(context: ConfigurationContext) {
-        context.project.tasks.named<RemapJar>("reobfJar") {
-            remapperArgs.convention(pluginRemapArgs)
-            fromNamespace.convention(deobfNamespace)
-        }
-        context.project.tasks.withType<UserdevSetupTask>().configureEach {
-            devBundle.from(project.configurations.named(DEV_BUNDLE_CONFIG))
-            decompilerConfig.from(project.configurations.named(DECOMPILER_CONFIG))
-            paramMappingsConfig.from(project.configurations.named(PARAM_MAPPINGS_CONFIG))
-            remapperConfig.from(project.configurations.named(REMAPPER_CONFIG))
-            macheConfig.from(project.configurations.named(MACHE_CONFIG))
-        }
-    }
-
-    val minecraftVersion: String
-
-    val deobfNamespace: String
-        get() = DEOBF_NAMESPACE
-
-    val pluginRemapArgs: List<String>
-
-    val paramMappings: MavenDep?
-
-    val decompiler: MavenDep?
-
-    val remapper: MavenDep?
-
-    val mache: MavenDep?
-
-    val libraryRepositories: List<String>
-
-    data class ConfigurationContext(
-        val project: Project,
-        val dependencyFactory: DependencyFactory,
-        val javaToolchainService: JavaToolchainService,
-        val devBundleCoordinates: String,
-        val setupTask: TaskProvider<UserdevSetupTask>,
-        val layout: ProjectLayout = project.layout,
-    ) {
-        constructor(
-            project: Project,
-            dependencyFactory: DependencyFactory,
-            javaToolchainService: JavaToolchainService,
-            setupTask: TaskProvider<UserdevSetupTask>
-        ) : this(
-            project,
-            dependencyFactory,
-            javaToolchainService,
-            determineArtifactCoordinates(project.configurations.getByName(DEV_BUNDLE_CONFIG)).single(),
-            setupTask,
-        )
-    }
 
     data class ExecutionContext(
         val workerExecutor: WorkerExecutor,
@@ -130,15 +68,16 @@ interface SetupHandler {
         val macheParamMappingsConfig: FileCollection,
         val macheConstantsConfig: FileCollection,
         val macheCodebookConfig: FileCollection,
+        val papercut: FileCollection,
     ) {
-        fun withProgressLogger(
+        fun <T> withProgressLogger(
             name: String = "execute",
             description: String = "paperweight userdev setup",
-            action: (ProgressLogger) -> Unit
-        ) {
+            action: (ProgressLogger) -> T
+        ): T {
             val progressLogger = progressLoggerFactory.newOperation(name)
             progressLogger.start(name, description)
-            try {
+            return try {
                 action(progressLogger)
             } finally {
                 progressLogger.completed()
@@ -151,9 +90,14 @@ interface SetupHandler {
         fun create(parameters: UserdevSetup.Parameters): SetupHandler {
             val bundleInfo = readBundleInfo(parameters.bundleZip.path)
             return when (bundleInfo.config) {
-                is GenerateDevBundle.DevBundleConfig -> SetupHandlerImpl(
+                is DevBundleInfo -> SetupHandlerImpl(
                     parameters,
-                    bundleInfo as BundleInfo<GenerateDevBundle.DevBundleConfig>,
+                    bundleInfo as BundleInfo<DevBundleInfo>
+                )
+
+                is DevBundleV8.Config -> SetupHandlerImplV8(
+                    parameters,
+                    bundleInfo as BundleInfo<DevBundleV8.Config>
                 )
 
                 is DevBundleV7.Config -> SetupHandlerImplV7(

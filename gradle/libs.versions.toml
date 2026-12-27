@@ -2,8 +2,6 @@
 asm = "9.10.1"
 lorenz = "0.5.8"
 hypo = "1.2.4"
-serialize = "1.11.0"
-jst = "1.0.68+paper.2-SNAPSHOT"
 tinyRemapper = "0.14.1"
 # For paper-checkstyle plugin
 checkstyle = "12.1.2"
@@ -15,14 +13,15 @@ asm-tree = { module = "org.ow2.asm:asm-tree", version.ref = "asm" }
 httpclient5 = "org.apache.httpcomponents.client5:httpclient5:5.6.4"
 kotson = "com.github.salomonbrys.kotson:kotson:2.5.0"
 coroutines = "org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0"
-jgit = "org.eclipse.jgit:org.eclipse.jgit:7.8.0.202609011348-r"
 gson = "com.google.code.gson:gson:2.14.0"
+papercut = "io.papermc:papercut-gradle-plugin:0.0.1-SNAPSHOT"
 
 cadix-lorenz-core = { module = "org.cadixdev:lorenz", version.ref = "lorenz" }
 cadix-lorenz-asm = { module = "org.cadixdev:lorenz-asm", version.ref = "lorenz" }
 cadix-lorenz-proguard = { module = "org.cadixdev:lorenz-io-proguard", version.ref = "lorenz" }
 cadix-atlas = "org.cadixdev:atlas:0.2.1"
 cadix-at = "org.cadixdev:at:0.1.0-rc1"
+cadix-bombe = "org.cadixdev:bombe-asm:0.3.4"
 
 hypo-model = { module = "dev.denwav.hypo:hypo-model", version.ref = "hypo" }
 hypo-core = { module = "dev.denwav.hypo:hypo-core", version.ref = "hypo" }
@@ -32,15 +31,9 @@ hypo-asm-hydrate = { module = "dev.denwav.hypo:hypo-asm-hydrate", version.ref = 
 hypo-mappings = { module = "dev.denwav.hypo:hypo-mappings", version.ref = "hypo" }
 
 lorenzTiny = "net.fabricmc:lorenz-tiny:3.0.0"
-jbsdiff = "io.sigpipe:jbsdiff:1.0"
 
 diffpatch = "io.codechicken:DiffPatch:1.5.0.30"
 
-serialize-core = { module = "org.jetbrains.kotlinx:kotlinx-serialization-core", version.ref = "serialize" }
-serialize-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialize" }
-
-jst = { module = "io.papermc.jst:jst-cli-bundle", version.ref = "jst" }
-# jst = { module = "net.neoforged.jst:jst-cli-bundle", version.ref = "jst" }
 tinyRemapper = { module = "net.fabricmc:tiny-remapper", version.ref = "tinyRemapper" }
 
 # test
@@ -50,7 +43,7 @@ mockk = "io.mockk:mockk:1.14.11"
 gradle-ktlint = "org.jlleitschuh.gradle.ktlint:org.jlleitschuh.gradle.ktlint.gradle.plugin:14.2.0"
 gradle-level-headered = "net.octyl.level-headered:net.octyl.level-headered.gradle.plugin:0.1.2"
 gradle-shadow = "com.gradleup.shadow:com.gradleup.shadow.gradle.plugin:9.6.1"
-gradle-kotlin-dsl = "org.gradle.kotlin.kotlin-dsl:org.gradle.kotlin.kotlin-dsl.gradle.plugin:6.7.6"
+gradle-kotlin-dsl = "org.gradle.kotlin.kotlin-dsl:org.gradle.kotlin.kotlin-dsl.gradle.plugin:6.7.13"
 gradle-plugin-kotlin = { module = "org.jetbrains.kotlin.jvm:org.jetbrains.kotlin.jvm.gradle.plugin" }
 gradle-plugin-publish = "com.gradle.publish:plugin-publish-plugin:2.2.1"
 
@@ -59,6 +52,6 @@ zCheckstyle = { module = "com.puppycrawl.tools:checkstyle", version.ref = "check
 
 [bundles]
 asm = ["asm-core", "asm-tree"]
-cadix = ["cadix-lorenz-core", "cadix-lorenz-asm", "cadix-lorenz-proguard", "cadix-atlas", "cadix-at"]
+lorenz = ["cadix-lorenz-core", "cadix-lorenz-asm", "cadix-lorenz-proguard", "lorenzTiny"]
 hypo = ["hypo-model", "hypo-core", "hypo-hydrate", "hypo-asm-core", "hypo-asm-hydrate", "hypo-mappings"]
 kotson = ["kotson", "gson"]

@@ -22,12 +22,12 @@
 
 package io.papermc.paperweight.userdev.internal.setup.action
 
-import io.papermc.paperweight.tasks.*
 import io.papermc.paperweight.userdev.internal.action.DirectoryValue
 import io.papermc.paperweight.userdev.internal.action.FileValue
 import io.papermc.paperweight.userdev.internal.action.Input
 import io.papermc.paperweight.userdev.internal.action.Output
 import io.papermc.paperweight.userdev.internal.action.WorkDispatcher
+import io.papermc.paperweight.util.ServerBundler
 
 class ExtractFromBundlerAction(
     @Input
@@ -42,10 +42,6 @@ class ExtractFromBundlerAction(
             mojangJar.get(),
             vanillaServerJar.get(),
             minecraftLibraryJars.get(),
-            null,
-            null,
-            null,
-            null,
         )
     }
 }

@@ -22,7 +22,6 @@
 
 package io.papermc.paperweight.userdev.internal.setup.v5
 
-import io.papermc.paperweight.userdev.PaperweightUserExtension
 import io.papermc.paperweight.userdev.internal.action.FileCollectionValue
 import io.papermc.paperweight.userdev.internal.action.StringValue
 import io.papermc.paperweight.userdev.internal.action.WorkDispatcher
@@ -30,6 +29,7 @@ import io.papermc.paperweight.userdev.internal.action.ZippedFileValue
 import io.papermc.paperweight.userdev.internal.action.fileValue
 import io.papermc.paperweight.userdev.internal.action.javaLauncherValue
 import io.papermc.paperweight.userdev.internal.action.stringListValue
+import io.papermc.paperweight.userdev.internal.setup.BundleDependencies
 import io.papermc.paperweight.userdev.internal.setup.BundleInfo
 import io.papermc.paperweight.userdev.internal.setup.SetupHandler
 import io.papermc.paperweight.userdev.internal.setup.UserdevSetup
@@ -39,13 +39,12 @@ import io.papermc.paperweight.util.constants.*
 import java.nio.file.Path
 import kotlin.io.path.*
 import org.gradle.api.artifacts.DependencySet
-import org.gradle.jvm.toolchain.JavaLanguageVersion
 import org.gradle.kotlin.dsl.*
 
 class SetupHandlerImplV5(
     private val parameters: UserdevSetup.Parameters,
     private val bundle: BundleInfo<DevBundleV5.Config>,
-) : SetupHandler {
+) : SetupHandler, BundleDependencies {
     private fun createDispatcher(context: SetupHandler.ExecutionContext): WorkDispatcher {
         val dispatcher = WorkDispatcher.create(parameters.cache.path)
         dispatcher.overrideTerminalInputHash(parameters.bundleZipHash.get())
@@ -184,7 +183,7 @@ class SetupHandlerImplV5(
         return dispatcher
     }
 
-    override fun populateCompileConfiguration(context: SetupHandler.ConfigurationContext, dependencySet: DependencySet) {
+    override fun populateCompileConfiguration(context: BundleDependencies.Context, dependencySet: DependencySet) {
         dependencySet.add(context.dependencyFactory.create(context.layout.files(context.setupTask.flatMap { it.mappedServerJar })))
         listOfNotNull(
             bundle.config.apiCoordinates,
@@ -197,7 +196,7 @@ class SetupHandlerImplV5(
         }
     }
 
-    override fun populateRuntimeConfiguration(context: SetupHandler.ConfigurationContext, dependencySet: DependencySet) {
+    override fun populateRuntimeConfiguration(context: BundleDependencies.Context, dependencySet: DependencySet) {
         dependencySet.add(context.dependencyFactory.create(context.layout.files(context.setupTask.flatMap { it.mappedServerJar })))
         listOfNotNull(
             bundle.config.apiCoordinates,
@@ -246,28 +245,13 @@ class SetupHandlerImplV5(
         }
     }
 
-    override fun afterEvaluate(context: SetupHandler.ConfigurationContext) {
-        super.afterEvaluate(context)
-        legacyDefaultJavaLauncher(context)
-    }
-
-    // Apply JDK 17 launcher as default for < 1.19.3
-    private fun legacyDefaultJavaLauncher(context: SetupHandler.ConfigurationContext) {
-        val versionParts = bundle.config.minecraftVersion.split('.', '-').mapNotNull { it.toIntOrNull() }
-        if (versionParts[1] > 19) {
-            return
+    // JDK 17 is the default for < 1.19.3
+    override val defaultJavaVersion: Int?
+        get() {
+            val versionParts = bundle.config.minecraftVersion.split('.', '-').mapNotNull { it.toIntOrNull() }
+            val modern = versionParts[1] > 19 || (versionParts.size >= 3 && versionParts[1] == 19 && versionParts[2] >= 3)
+            return if (modern) null else 17
         }
-        if (versionParts.size >= 3 && versionParts[1] == 19 && versionParts[2] >= 3) {
-            return
-        }
-        context.project.extensions.configure<PaperweightUserExtension> {
-            javaLauncher.convention(
-                context.javaToolchainService.launcherFor {
-                    languageVersion.set(JavaLanguageVersion.of(17))
-                }
-            )
-        }
-    }
 
     override val minecraftVersion: String
         get() = bundle.config.minecraftVersion
@@ -286,10 +270,4 @@ class SetupHandlerImplV5(
 
     override val remapper: MavenDep
         get() = bundle.config.remapper
-
-    override val mache: MavenDep?
-        get() = null
-
-    override val libraryRepositories: List<String>
-        get() = bundle.config.buildData.libraryRepositories
 }

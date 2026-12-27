@@ -22,8 +22,8 @@
 
 package io.papermc.paperweight.userdev
 
-import io.papermc.paperweight.userdev.internal.setup.SetupHandler
-import io.papermc.paperweight.util.*
+import io.papermc.paperweight.userdev.internal.setup.BundleDependencies
+import io.papermc.paperweight.userdev.internal.util.*
 import org.gradle.api.Project
 import org.gradle.api.artifacts.Configuration
 import org.gradle.api.model.ObjectFactory
@@ -38,14 +38,14 @@ import org.gradle.kotlin.dsl.*
  * Extension exposing configuration and other APIs for paperweight userdev.
  */
 abstract class PaperweightUserExtension(
-    setup: Provider<SetupHandler>,
+    bundle: Provider<BundleDependencies>,
     objects: ObjectFactory,
     project: Project,
 ) {
     /**
-     * Whether to inject the Paper maven repository for use by the dev bundle configuration.
+     * Whether to add Paper's Maven repository to the project. It has Paper's dev bundles, and the libraries and tools they need.
      *
-     * True by default to allow easily resolving Paper development bundles.
+     * When false, userdev adds no repositories, so the build has to declare Paper's or a mirror of it.
      */
     val injectPaperRepository: Property<Boolean> = objects.property<Boolean>().convention(true)
 
@@ -77,7 +77,7 @@ abstract class PaperweightUserExtension(
      * Provides the Minecraft version of the current dev bundle.
      */
     val minecraftVersion: Provider<String> = objects.property<String>().value(
-        setup.map { it.minecraftVersion }
+        bundle.map { it.minecraftVersion }
     ).changesDisallowed()
 
     /**
